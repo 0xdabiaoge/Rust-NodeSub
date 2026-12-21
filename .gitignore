@@ -1,0 +1,11 @@
+/target
+.env
+/artifacts/
+*.db*
+*.key
+*.pem
+/web/node_modules/
+/web/app.js
+/control/
+/bundles/
+

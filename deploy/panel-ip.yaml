@@ -1,0 +1,6 @@
+services:
+  nodesub:
+    environment:
+      NODESUB_TLS: "1"
+    volumes:
+      - ./tls:/tls:ro

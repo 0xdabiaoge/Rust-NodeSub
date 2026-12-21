@@ -1,0 +1,1 @@
+{"private":true,"scripts":{"build":"esbuild main.tsx --bundle --minify --outfile=app.js "},"dependencies":{"qrcode.react":"4.2.0","react":"19.1.1","react-dom":"19.1.1","esbuild":"0.25.9"}}

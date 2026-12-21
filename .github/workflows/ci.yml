@@ -1,0 +1,57 @@
+name: CI
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi
+          npm run build
+        working-directory: web
+      - run: |
+          for script in install.sh deploy/*.sh; do sh -n "$script"; done
+          python3 -m py_compile deploy/*.py
+      - run: |
+          if [ ! -f Cargo.lock ]; then cargo generate-lockfile; fi
+          cargo test --locked --all-features
+      - run: cargo check --locked --no-default-features --features server --bin nodesub
+      - run: cargo check --locked --no-default-features --features agent --bin nodesub-agent
+      - run: docker build -t nodesub:ci .
+      - name: Controller smoke checks
+        run: |
+          export ADMIN_TOKEN="$(openssl rand -hex 32)"
+          export DATA_KEY="$(openssl rand -hex 32)"
+          export PUBLIC_URL=https://ci.example.org
+          docker compose config --quiet
+          docker run --rm -d --name ns-ci -p 127.0.0.1:18080:8080 -e ADMIN_TOKEN -e DATA_KEY -e PUBLIC_URL nodesub:ci
+          trap 'docker stop ns-ci >/dev/null || true' EXIT
+          python3 -m venv "$RUNNER_TEMP/ns-venv"
+          "$RUNNER_TEMP/ns-venv/bin/pip" install websockets==14.2
+          "$RUNNER_TEMP/ns-venv/bin/python" deploy/smoke.py
+          cd web
+          npm install --no-save --package-lock=false playwright@1.56.1
+          npx playwright install --with-deps chromium
+          node ci-browser.mjs
+      - name: Verify managed panel entry points on disposable runner
+        run: sh deploy/ci-panel.sh
+      - name: Check Agent removal scope in an isolated container
+        run: sh deploy/ci-retire.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dependency-locks
+          path: |
+            Cargo.lock
+            web/package-lock.json
+          retention-days: 14

@@ -1,0 +1,143 @@
+name: 构建与发布
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号，例如 v0.1.0'
+        required: true
+        type: string
+      publish:
+        description: '发布到 GHCR 和 GitHub Releases（默认仅构建）'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: release-${{ inputs.version }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      ci: ${{ steps.gate.outputs.ci }}
+      repo: ${{ steps.gate.outputs.repo }}
+    steps:
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          [[ "$VERSION" =~ ^v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$ ]]
+          if [[ "$PUBLISH" == true ]]; then test "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH"; fi
+          ci=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&status=success" --jq '[.workflow_runs[] | select(.event=="push" or .event=="workflow_dispatch")][0].id // empty')
+          test -n "$ci" || { echo '请先为同一提交运行 CI'; exit 1; }
+          echo "ci=$ci" >> "$GITHUB_OUTPUT"
+          echo "repo=${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+  controller:
+    needs: [verify, agent]
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: dependency-locks
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.verify.outputs.ci }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: agent-*
+          path: bundles
+          merge-multiple: true
+      - run: |
+          (cd bundles && sha256sum -c agent-amd64.sha256 && sha256sum -c agent-arm64.sha256)
+          docker build -t nodesub:base .
+          docker build -t nodesub:ci -f deploy/bundle.Dockerfile --label "org.nodesub.repository=${{ needs.verify.outputs.repo }}" --label "org.opencontainers.image.version=${{ inputs.version }}" --label "org.opencontainers.image.revision=$GITHUB_SHA" bundles
+          test "$(docker image inspect -f '{{.Architecture}}' nodesub:ci)" = "${{ matrix.arch }}"
+          sh deploy/ci-panel.sh
+          file=nodesub-image-${{ matrix.arch }}.tar.gz
+          docker save nodesub:ci | gzip > "$file"
+          sha256sum "$file" > "$file.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: controller-${{ matrix.arch }}
+          path: nodesub-image-${{ matrix.arch }}.tar.gz*
+  agent:
+    needs: verify
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: amd64
+            target: x86_64-unknown-linux-musl
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            target: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: dependency-locks
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.verify.outputs.ci }}
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo build --locked --release --no-default-features --features agent --bin nodesub-agent --target ${{ matrix.target }}
+      - run: |
+          cp target/${{ matrix.target }}/release/nodesub-agent agent-${{ matrix.arch }}
+          sha256sum agent-${{ matrix.arch }} > agent-${{ matrix.arch }}.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-${{ matrix.arch }}
+          path: agent-*
+
+
+  publish:
+    if: inputs.publish
+    needs: [verify, controller]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: controller-*
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: agent-*
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          REPO: ${{ needs.verify.outputs.repo }}
+        run: |
+          sha256sum -c ./*.sha256
+          if gh release view "$VERSION" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then exit 1; fi
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          : > notes.txt
+          for arch in amd64 arm64; do
+            docker load -i "nodesub-image-$arch.tar.gz"
+            ref="ghcr.io/$REPO:$VERSION-$arch"
+            docker tag nodesub:ci "$ref"
+            docker push "$ref"
+            pin=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$ref" | awk -v image="ghcr.io/$REPO" -F '@' '$1==image {print $2}')
+            [[ "$pin" =~ ^sha256:[0-9a-f]{64}$ ]]
+            echo "nodesub-$arch=$pin" >> notes.txt
+          done
+          gh release create "$VERSION" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --notes-file notes.txt nodesub-image-*.tar.gz* agent-*

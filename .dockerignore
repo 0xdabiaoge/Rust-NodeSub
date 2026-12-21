@@ -1,0 +1,13 @@
+**
+!Cargo.toml
+!Cargo.lock
+!src/
+!src/**
+!web/
+!web/**
+web/node_modules
+web/app.js
+web/.env*
+web/.npmrc
+!deploy/
+!deploy/**

@@ -1,0 +1,25 @@
+services:
+  nodesub:
+    build: .
+    image: ${NODESUB_IMAGE:-rust-nodesub:local}
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL:?HTTPS origin required}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?admin token required}
+      DATA_KEY: ${DATA_KEY:?data key required}
+      ALERT_WEBHOOK: ${ALERT_WEBHOOK:-}
+      SOURCE_HOSTS: ${SOURCE_HOSTS:-}
+    ports:
+      - "127.0.0.1:18080:8080"
+    volumes:
+      - state:/data
+      - ./artifacts:/artifacts:ro
+      - ./control:/control:ro
+    tmpfs:
+      - /tmp
+volumes:
+  state:
