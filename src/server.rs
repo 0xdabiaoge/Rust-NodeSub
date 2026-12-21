@@ -26,7 +26,7 @@ struct Machine{
  receipts:Map<String>,pending:Map<String>,pending_hash:String,ledger_id:String,
  ever_applied:bool,probe_interval:u64,latency:Map<i64>,probe_at:i64,pause_shared:bool,release:String,previous_release:Option<String>,failures:Usage,checks:Map<bool>,
  revision:u64,
- certificates:Map<String,String>,
+ certificates:Map<String>,
  name:String,host:String,pool:String,stats:u16,
  #[serde(rename="authHash")] auth:String,ticket:String,until:i64,
  seen:i64,status:String,version:String,arch:String,applied:String,metering:bool,blocked:bool
