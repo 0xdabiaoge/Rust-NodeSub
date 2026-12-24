@@ -76,6 +76,8 @@ fn extract_binary(core:&str,arch:&str,blob:&[u8])->Result<Vec<u8>>{
   }
  }
  ensure!(!bin.is_empty(),"发布包缺少核心");
+ let marker=match core{cores::CORE_XRAY=>b"Xray" as &[u8],cores::CORE_SING=>b"sing-box" as &[u8],_=>b"Biao-Box" as &[u8]};
+ ensure!(bin.windows(marker.len()).any(|w|w==marker),"核心二进制与类型不符");
  ensure!(bin.len()<=200_000_000&&bin.starts_with(b"ELF")&&bin.len()>20&&u16::from_le_bytes([bin[18],bin[19]])==(if arch=="amd64"{62}else{183}),"核心格式错误");
  Ok(bin)
 }
@@ -122,6 +124,7 @@ fn swap(core:&str,data:&[u8])->Result<()>{
  fs::rename(path,&dest)?;
  fs::File::open("bin")?.sync_all()?;
  save("core.kind",core.as_bytes())?;
+ fs::set_permissions("core.kind",fs::Permissions::from_mode(0o644))?;
  Ok(())
 }
 

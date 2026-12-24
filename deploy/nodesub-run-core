@@ -1,23 +1,15 @@
 #!/bin/sh
-# NodeSub core launcher: picks binary from core.kind
 set -eu
 HOME_DIR="/opt/rust-nodesub"
-KIND_FILE="$HOME_DIR/core.kind"
 KIND="biao-box"
-if [ -f "$KIND_FILE" ]; then
+if [ -r "$HOME_DIR/core.kind" ]; then
   KIND=$(tr -d " 	
-" <"$KIND_FILE")
+" <"$HOME_DIR/core.kind")
 fi
 CFG="$HOME_DIR/core.json"
 RUNTIME="$HOME_DIR/runtime"
 case "$KIND" in
-  xray)
-    exec "$HOME_DIR/bin/nodesub-xray" run -c "$CFG"
-    ;;
-  sing-box)
-    exec "$HOME_DIR/bin/nodesub-sing-box" run -D "$RUNTIME" -c "$CFG"
-    ;;
-  *)
-    exec "$HOME_DIR/bin/nodesub-biao-box" run -D "$RUNTIME" -c "$CFG"
-    ;;
+  xray) exec "$HOME_DIR/bin/nodesub-xray" run -c "$CFG" ;;
+  sing-box) exec "$HOME_DIR/bin/nodesub-sing-box" run -D "$RUNTIME" -c "$CFG" ;;
+  *) exec "$HOME_DIR/bin/nodesub-biao-box" run -D "$RUNTIME" -c "$CFG" ;;
 esac

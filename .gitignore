@@ -10,3 +10,4 @@
 /bundles/
 
 .cache-releases/
+.secrets/

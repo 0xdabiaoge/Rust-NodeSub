@@ -271,7 +271,11 @@ async fn main()->Result<()>{
   let metering=matches!(timeout(Duration::from_secs(4),ledger.sample()).await,Ok(Ok(())));
   if stream.is_none(){
    let mut req=addr.into_client_request()?;req.headers_mut().insert("authorization",token.trim().parse()?);
-   if let Ok(Ok((s,_)))=timeout(Duration::from_secs(8),connect_async(req)).await{stream=Some(s)}
+   match timeout(Duration::from_secs(8),connect_async(req)).await{
+    Ok(Ok((s,_)))=>{stream=Some(s);eprintln!("wss connected");}
+    Ok(Err(e))=>eprintln!("wss connect error: {e}"),
+    Err(_)=>eprintln!("wss connect timeout"),
+   }
   }
   if let Some(ws)=stream.as_mut(){
    let in_use=listeners();

@@ -1,7 +1,7 @@
 //! Multi-core catalog: kinds, releases, protocol matrices, and config adapters.
 use anyhow::{bail, ensure, Result};
 use serde_json::{json, Value};
-use super::{Inbound, Exit, Plan, parts, valid_host};
+use super::{Inbound, Account, Exit, Plan, parts, valid_host};
 
 pub const CORE_BIAO: &str = "biao-box";
 pub const CORE_SING: &str = "sing-box";
