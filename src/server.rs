@@ -486,7 +486,7 @@ async fn ws(State(app):State<Shared>,Path(s):Path<String>,h:HeaderMap,w:WebSocke
 fn uri(i:&Inbound,key:&str)->String{
  if i.kind=="forward"{return String::new()}
  if i.kind=="vmess"{
-  return format!("vmess://{}",STANDARD.encode(json!({"v":"2","ps":i.name,"add":i.host,"port":if i.public_port==0{i.port}else{i.public_port},"id":key,"aid":0,"scy":"auto","net":if i.transport.is_empty(){"tcp"}else{&i.transport},"type":"none","path":i.path,"tls":"tls","sni":i.sni}).to_string()))
+  return format!("vmess://{}",STANDARD.encode(json!({"v":"2","ps":i.name,"add":i.host,"port":if i.public_port==0{i.port}else{i.public_port},"id":key,"aid":0,"scy":"aes-128-gcm","net":if i.transport.is_empty(){"tcp"}else{&i.transport},"type":"none","path":i.path,"tls":"tls","sni":i.sni}).to_string()))
  }
  let scheme=if i.kind=="shadowsocks"{"ss"}else{&i.kind};
  let host=if i.host.contains(':'){format!("[{}]",i.host)}else{i.host.clone()};
@@ -568,7 +568,7 @@ async fn preview(State(app):State<Shared>,h:HeaderMap,Path(k):Path<String>)->Res
 }
 fn mihomo(i:&Inbound,key:&str,uid:&str)->Value{
  let mut v=json!({"name":format!("{}-{}",i.name,&uid[..8]),"type":if i.kind=="shadowsocks"{"ss"}else{i.kind.as_str()},"server":i.host,"port":if i.public_port==0{i.port}else{i.public_port},"udp":true});
- if i.kind=="vmess"{v["uuid"]=json!(key);v["cipher"]=json!("auto");v["alterId"]=json!(0)}
+ if i.kind=="vmess"{v["uuid"]=json!(key);v["cipher"]=json!("aes-128-gcm");v["alterId"]=json!(0)}
  if matches!(i.kind.as_str(),"vless"|"tuic"){v["uuid"]=json!(parts(key).0)}
  if !matches!(i.kind.as_str(),"vless"|"vmess"){v["password"]=json!(parts(key).1)}
  if i.kind=="shadowsocks"{v["cipher"]=json!("aes-256-gcm");return v}

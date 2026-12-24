@@ -484,7 +484,6 @@ fn build_xray(plan: &Plan) -> Result<Value> {
                         let mut c = json!({"id": parts(&a.key).0});
                         if i.kind == "vmess" {
                             c["alterId"] = json!(0);
-                            c["security"] = json!("auto");
                         }
                         c["email"] = json!(a.name);
                         c
@@ -631,7 +630,7 @@ fn xray_outbound(exit: &Exit, tag: &str) -> Result<Value> {
                     let mut users = json!([{"id": uuid}]);
                     if t == "vmess" {
                         users[0]["alterId"] = json!(0);
-                        users[0]["security"] = json!("auto");
+                        users[0]["security"] = json!("aes-128-gcm");
                     }
                     ob["settings"] = json!({"vnext": [{"address": server, "port": port, "users": users}]});
                     if t == "vless" {

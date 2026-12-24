@@ -149,7 +149,7 @@ impl Inbound {
   }
   let mut v=json!({"type":self.kind,"server":self.host,"server_port":if self.public_port==0{self.port}else{self.public_port}});
   if matches!(self.kind.as_str(),"vmess"|"vless"|"tuic"){v["uuid"]=json!(parts(&a.key).0)}
-  if self.kind=="vmess"{v["security"]=json!("auto")}
+  if self.kind=="vmess"{v["security"]=json!("aes-128-gcm")}
   if !matches!(self.kind.as_str(),"vless"|"vmess") {v["password"]=json!(parts(&a.key).1)}
   if self.kind=="shadowsocks" {v["method"]=json!("aes-256-gcm")}
   if !self.tls.is_empty(){

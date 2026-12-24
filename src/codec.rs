@@ -70,7 +70,7 @@ fn translate(v:&Value)->Result<String>{
  ensure!(matches!(network,"tcp"|"ws"|"xhttp"|"grpc"),"无法转换此传输方式");
  if kind=="vmess"{
   ensure!(!insecure&&pk.is_empty()&&matches!(network,"tcp"|"ws")&&fp.is_empty()&&tls["alpn"].is_null()&&v["alpn"].is_null(),"VMess 安全参数不支持");
-  let vm=json!({"v":"2","ps":name,"add":host.trim_matches(&['[',']'][..]),"port":port,"id":uuid,"aid":v["alterId"].as_u64().or(v["alter_id"].as_u64()).unwrap_or(0),"scy":match pick(v,&["cipher","security"]){""=>"auto",x=>x},"net":network,"type":"none","host":header,"path":path,"tls":if security=="tls"{"tls"}else{""},"sni":sni});
+  let vm=json!({"v":"2","ps":name,"add":host.trim_matches(&['[',']'][..]),"port":port,"id":uuid,"aid":v["alterId"].as_u64().or(v["alter_id"].as_u64()).unwrap_or(0),"scy":match pick(v,&["cipher","security"]){""=>"aes-128-gcm",x=>x},"net":network,"type":"none","host":header,"path":path,"tls":if security=="tls"{"tls"}else{""},"sni":sni});
   return Ok(format!("vmess://{}",STANDARD.encode(vm.to_string())))
  }
  let auth=match kind{
@@ -148,7 +148,7 @@ pub fn convert(line:&str)->Result<Node>{
   let v:Value=serde_json::from_str(&decode64(s)?)?;
   supported(&v,"v ps add port id aid scy net type host path tls sni")?;
   ensure!(matches!(strval(&v,"tls"),""|"tls"|"none")&&matches!(strval(&v,"type"),""|"none"),"VMess 未支持的安全或头部选项");
-  let cipher=match strval(&v,"scy"){""=>"auto",s=>s};
+  let cipher=match strval(&v,"scy"){""=>"aes-128-gcm",s=>s};
   let port=number(&v["port"])?;let name=strval(&v,"ps");let net=strval(&v,"net");
   ensure!(matches!(net,""|"tcp"|"ws"),"VMess 仅支持 TCP / WS");
   let mut c=json!({"name":name,"type":"vmess","server":v["add"],"port":port,"uuid":v["id"],"cipher":cipher,"alterId":v["aid"].as_u64().or_else(||strval(&v,"aid").parse().ok()).unwrap_or(0),"tls":v["tls"]=="tls","servername":v["sni"]});
