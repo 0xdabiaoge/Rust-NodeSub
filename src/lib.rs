@@ -160,10 +160,28 @@ impl Inbound {
    }
   }
   if !self.transport.is_empty(){
-   let mut t=json!({"type":self.transport,"path":self.path});
+   let mut t=json!({"type":self.transport});
+   if matches!(self.transport.as_str(),"ws"|"http"|"httpupgrade"|"xhttp") {
+    t["path"]=json!(self.path);
+   }
+   if self.transport=="http" {
+    let host=if self.sni.is_empty(){self.host.clone()}else{self.sni.clone()};
+    t["host"]=json!([host]);
+   }
    if self.transport=="xhttp"{t["mode"]=json!("stream-one")}
-   if self.transport=="grpc"{t["service_name"]=json!(self.path); t.as_object_mut().unwrap().remove("path");}
+   if self.transport=="grpc"{t["service_name"]=json!(self.path);}
    v["transport"]=t;
+  }
+  if self.kind=="hysteria" {
+   // sing-box hysteria (v1) uses auth_str, not password
+   if let Some(obj)=v.as_object_mut(){ obj.remove("password"); }
+   v["auth_str"]=json!(parts(&a.key).1);
+   v["up_mbps"]=json!(100);
+   v["down_mbps"]=json!(100);
+  }
+  if self.kind=="hysteria2" {
+   v["up_mbps"]=json!(100);
+   v["down_mbps"]=json!(100);
   }
   v
  }
