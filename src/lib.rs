@@ -169,7 +169,7 @@ impl Inbound {
     t["host"]=json!([host]);
    }
    if self.transport=="xhttp"{t["mode"]=json!("stream-one")}
-   if self.transport=="grpc"{t["service_name"]=json!(self.path);}
+   if self.transport=="grpc"{t["service_name"]=json!(self.path.trim_start_matches('/'));}
    v["transport"]=t;
   }
   if self.kind=="hysteria" {

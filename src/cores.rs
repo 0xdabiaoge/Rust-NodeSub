@@ -108,6 +108,10 @@ pub fn securities_for(core: &str, protocol: &str) -> Vec<&'static str> {
         .unwrap_or_default()
 }
 
+fn grpc_service_name(path: &str) -> &str {
+    path.trim_start_matches('/')
+}
+
 pub fn supports(core: &str, protocol: &str, transport: &str, security: &str) -> bool {
     matrix(core).iter().any(|c| {
         c.protocol == protocol
@@ -192,7 +196,7 @@ pub fn validate_inbound(core: &str, i: &Inbound) -> Result<()> {
         ensure!(i.path.starts_with('/'), "传输路径须以 / 开头");
     }
     if i.transport == "grpc" {
-        ensure!(!i.path.is_empty() && i.path.len() <= 128, "gRPC 请在路径栏填写 service_name");
+        ensure!(!grpc_service_name(&i.path).is_empty() && i.path.len() <= 128, "gRPC 请在路径栏填写 service_name");
     }
     if i.kind == "shadowsocks" {
         ensure!(i.tls.is_empty() && i.transport.is_empty(), "SS 不支持此 TLS/传输选项");
@@ -365,7 +369,7 @@ fn build_singbox(core: &str, plan: &Plan) -> Result<Value> {
                 t["path"] = json!(i.path);
             }
             if i.transport == "grpc" {
-                t["service_name"] = json!(i.path);
+                t["service_name"] = json!(grpc_service_name(&i.path));
             }
             if i.transport == "xhttp" {
                 t["mode"] = json!("auto");
@@ -520,7 +524,7 @@ fn build_xray(plan: &Plan) -> Result<Value> {
                 stream["httpupgradeSettings"] = json!({"path": i.path});
             }
             "grpc" => {
-                stream["grpcSettings"] = json!({"serviceName": i.path});
+                stream["grpcSettings"] = json!({"serviceName": grpc_service_name(&i.path)});
             }
             "xhttp" | "splithttp" => {
                 stream["xhttpSettings"] = json!({"path": i.path, "mode": "auto"});

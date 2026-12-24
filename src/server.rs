@@ -500,7 +500,10 @@ fn uri(i:&Inbound,key:&str)->String{
    if scheme=="vless"{q.append_pair("encryption","none");}
    if i.tls=="reality"{q.append_pair("pbk",&i.public_key).append_pair("sid",&i.sid).append_pair("fp","chrome");}
    if !i.transport.is_empty(){
-    if i.transport=="grpc"{q.append_pair("serviceName",&i.path);}else{q.append_pair("path",&i.path);}
+    if i.transport=="grpc"{
+     let sn=i.path.trim_start_matches('/').to_string();
+     q.append_pair("serviceName",&sn);
+    }else{q.append_pair("path",&i.path);}
    }
    if i.transport=="xhttp"{q.append_pair("mode","stream-one");}
    if matches!(i.transport.as_str(),"http"|"httpupgrade"){q.append_pair("host",&i.sni);}
@@ -577,7 +580,11 @@ fn mihomo(i:&Inbound,key:&str,uid:&str)->Value{
  if !i.transport.is_empty(){
   v["network"]=json!(i.transport);
   if i.transport=="ws"{v["ws-opts"]=json!({"path":i.path})}
-  else{v["xhttp-opts"]=json!({"path":i.path,"mode":"stream-one"})}
+  else if i.transport=="grpc"{v["grpc-opts"]=json!({"grpc-service-name":i.path.trim_start_matches('/')})}
+  else if i.transport=="httpupgrade"{v["http-opts"]=json!({"path":i.path})}
+  else if i.transport=="xhttp"{v["xhttp-opts"]=json!({"path":i.path,"mode":"stream-one"})}
+  else if i.transport=="http"{v["http-opts"]=json!({"path":i.path,"headers":{"Host":i.sni.clone()}})}
+  else{v["ws-opts"]=json!({"path":i.path})}
  }
  v
 }
