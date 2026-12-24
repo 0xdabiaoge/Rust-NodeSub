@@ -11,3 +11,5 @@
 
 .cache-releases/
 .secrets/
+__pycache__/
+*.pyc
