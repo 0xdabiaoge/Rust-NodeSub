@@ -10,6 +10,15 @@ mod agent_update;
 mod probe;
 const HOME:&str="/opt/rust-nodesub";
 const CORE:&str="/opt/rust-nodesub/bin/nodesub-biao-box";
+fn current_core()->String{
+ fs::read_to_string("core.kind").unwrap_or_else(|_|cores::CORE_BIAO.into()).trim().to_string()
+}
+fn core_bin()->String{
+ let core=current_core();
+ let path=format!("/opt/rust-nodesub/bin/{}",cores::binary_name(&core));
+ if Path::new(&path).exists(){path}else{CORE.to_string()}
+}
+
 #[derive(Clone,PartialEq,prost::Message)]
 struct QueryStats{}
 #[derive(Clone,PartialEq,prost::Message)]
@@ -88,15 +97,22 @@ fn cert_status(p:&Plan)->std::collections::BTreeMap<String,String>{
 }
 fn generation()->Option<String>{
  let boot=fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+ let core=current_core();
+ let expected=cores::run_args(&core,&format!("{HOME}/core.json"),&format!("{HOME}/runtime"));
+ let prefix=core_bin();
+ let mut want=vec![prefix.clone()];
+ want.extend(expected);
+ let needle=want.join("\0")+"\0";
  for item in fs::read_dir("/proc").ok()?.flatten(){
   if !item.file_name().to_string_lossy().bytes().all(|b|b.is_ascii_digit()){continue}
   let path=item.path();
-  if !fs::read(path.join("cmdline")).is_ok_and(|b|b.as_slice()==format!("{CORE}\0run\0-D\0{HOME}/runtime\0-c\0{HOME}/core.json\0").as_bytes()){continue}
+  if !fs::read(path.join("cmdline")).is_ok_and(|b|b.as_slice()==needle.as_bytes()){continue}
   let stat=fs::read_to_string(path.join("stat")).ok()?;
   return Some(format!("{}:{}:{}",boot.trim(),item.file_name().to_string_lossy(),stat.rsplit_once(')')?.1.split_whitespace().nth(19)?))
  }
  None
 }
+
 impl Ledger{
  fn current(&self,digest:&str)->bool{
   !digest.is_empty()&&self.applied==digest&&generation().is_some()&&
@@ -133,7 +149,12 @@ impl Ledger{
  }
  async fn apply(&mut self,p:&Plan,digest:String,tags:&str)->Result<()>{
   if self.current(&digest){return Ok(())}
-  ensure!(p.stats==0||tags.contains("with_v2ray_api"),"当前核心未编译 with_v2ray_api");
+  let core_kind=if p.core.is_empty(){cores::CORE_BIAO}else{p.core.as_str()};
+  if core_kind!=cores::CORE_XRAY{
+   ensure!(p.stats==0||tags.contains("with_v2ray_api"),"当前核心未编译 with_v2ray_api");
+  }else{
+   ensure!(p.stats==0,"Xray 核心暂不支持面板内置 v2ray_api 计量，请将统计端口设为 0");
+  }
   let cfg=config(p)?;
   prepare_certs(p)?;
   let bytes=serde_json::to_vec_pretty(&cfg)?;
@@ -146,8 +167,12 @@ impl Ledger{
   }
   save("candidate.json",&bytes)?;
   let (uid,gid)=account()?;
-  let valid=timeout(Duration::from_secs(20),tokio::process::Command::new(CORE).uid(uid).gid(gid).args(["check","-c","candidate.json"]).kill_on_drop(true).output()).await??;
-  ensure!(valid.status.success(),"核心拒绝候选配置，请检查证书、协议和构建标签");
+  let core=if p.core.is_empty(){cores::CORE_BIAO.to_string()}else{p.core.clone()};
+  save("core.kind",core.as_bytes())?;
+  let bin=core_bin();
+  let args=cores::check_args(&core,"candidate.json");
+  let valid=timeout(Duration::from_secs(30),tokio::process::Command::new(&bin).uid(uid).gid(gid).args(&args).kill_on_drop(true).output()).await??;
+  ensure!(valid.status.success(),format!("核心拒绝候选配置：{}",String::from_utf8_lossy(&valid.stderr)));
   if let Some(ref b)=old{save("previous.json",b)?}
   if self.port!=0{let _=timeout(Duration::from_secs(3),self.sample()).await;}
   save(".apply",if old.is_some(){b"prior"}else{b"empty"})?;
@@ -191,8 +216,10 @@ fn listeners()->std::collections::BTreeSet<(bool,u16)>{
 }
 fn watched(cfg:&serde_json::Value)->Vec<(bool,u16)>{
  cfg["inbounds"].as_array().into_iter().flatten().filter_map(|v|{
-  let udp=matches!(v["type"].as_str(),Some("hysteria2"|"tuic"));
-  Some((udp,v["listen_port"].as_u64()? as u16))
+  let ty=v["type"].as_str().or_else(||v["protocol"].as_str()).unwrap_or("");
+  let udp=matches!(ty,"hysteria2"|"tuic"|"dokodemo-door");
+  let port=v["listen_port"].as_u64().or_else(||v["port"].as_u64())? as u16;
+  Some((udp || ty=="forward" || ty=="direct", port))
  }).collect()
 }
 fn inspect()->std::collections::BTreeMap<String,bool>{
@@ -220,7 +247,7 @@ async fn main()->Result<()>{
  recover_apply()?;
 
  let tags=releases::tags()?;
- let mut version=tags.lines().next().unwrap_or("").to_owned();ensure!(version.contains("Biao-Box"),"unexpected binary");
+ let mut version=tags.lines().next().unwrap_or("").to_owned();ensure!(cores::version_ok(&current_core(),&tags),"unexpected binary");
  let mut ledger:Ledger=if Path::new("ledger.json").exists(){serde_json::from_slice(&fs::read("ledger.json")?)?}else{Ledger::default()};
  if ledger.ledger_id.is_empty(){ledger.ledger_id=id();ledger.persist()?;}
  if interrupted{ledger.applied.clear();ledger.persist()?;}

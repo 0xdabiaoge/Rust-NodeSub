@@ -95,9 +95,9 @@ export function Ops({page,data,token,refresh,show,open,E,reveal}:any){
  if(!r.ok)throw Error(await r.text())
  show('独立核对上游摘要后写入被控机 release-pins',(await r.json()).digest+'  biao-box-'+tag+'-'+arch+'.tar.gz')
  })}}><input name="tag" placeholder="正式版本 vX.Y.Z" required/><select name="arch"><option>amd64</option><option>arm64</option></select><button disabled={busy}>缓存并查看摘要</button></form></section>
- <section><h2>核心版本</h2><form onSubmit={send('upgrade')}><p>升级会重启目标机器的核心。请先选择一台。有本机摘要授权时使用主控缓存，否则目标机器从 0xdabiaoge/sblite-core 正式 Release 下载并核对摘要。</p>
+ <section><h2>核心版本</h2><form onSubmit={send('upgrade')}><p>升级会重启目标机器的核心。请先选择一台。有本机摘要授权时使用主控缓存，否则按核心类型从对应 GitHub Release 下载并核对摘要（Biao-Box / sing-box / Xray）。</p>
  {rows(machines).map(([id,a])=><label key={id}><input type="checkbox" name="servers" value={id}/> {a.name} · 当前 {a.version||'未知'} · 目标 {a.release||'初始版本'} · {a.status}</label>)}
- <label>版本号（留空恢复安装时的原始核心）<input name="tag" placeholder="v1.0.2"/></label><label><input type="checkbox" name="rollback"/> 切回上一次指定的版本</label>{save}</form></section>
+ <label>核心类型<select name="core"><option value="">保持不变</option><option value="biao-box">biao-box</option><option value="sing-box">sing-box</option><option value="xray">xray</option></select></label><label>版本号（留空恢复安装时的原始核心）<input name="tag" placeholder="v1.0.1 / v1.14.11 / v26.12.22"/></label><label><input type="checkbox" name="rollback"/> 切回上一次指定的版本</label>{save}</form></section>
  <section><h2>恢复绑定</h2><form onSubmit={send('rebind')}><label>选择已撤销绑定或从备份恢复的服务器<select name="server" required><Options items={machines}/></select></label><button disabled={busy}>生成重新绑定命令</button></form></section>
  <section><h2>加密备份与恢复</h2><p>备份包含主控配置、凭据和用量，不含被控机本地文件。恢复会覆盖当前主控数据并断开全部 Agent 的绑定。保留原 DATA_KEY。</p>
  <button onClick={()=>task(async()=>{const r=await fetch('/api/backup',{headers:auth});if(!r.ok)throw Error('备份失败');const a=document.createElement('a');a.href=URL.createObjectURL(await r.blob());a.download='nodesub-'+Date.now()+'.nsb';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);setSaved(true)})}>下载加密备份</button>
@@ -108,7 +108,8 @@ export function Ops({page,data,token,refresh,show,open,E,reveal}:any){
    if(!(await post({'x-confirm-restore':info.confirm})).ok)throw Error('恢复失败');location.reload()})
  }}/></label></section></>
  if(page===5)return <section><h2>从 URI 建立出口</h2><form onSubmit={send('exitNode')}><label>名称<input name="name" required/></label><label>单个节点链接<input type="password" name="uri" required/></label>{save}</form>
- <h2>自动选择出口池</h2><p>核心将通过候选出口定期访问延迟测试目标。仅选择获授权的出口。</p><form onSubmit={send('pool')}><input name="name" required placeholder="集合名称"/>{rows(data.exits).filter(([,x])=>x.kind!=='pool').map(([id,x])=><label key={id}><input type="checkbox" name="choices" value={id}/> {x.name}</label>)}{save}</form></section>
+ <h2>自动选择出口池</h2><p>核心将通过候选出口定期访问延迟测试目标。仅选择获授权的出口。</p><form onSubmit={send('pool')}><input name="name" required placeholder="集合名称"/>{rows(data.exits).filter(([,x])=>x.kind!=='pool'&&x.kind!=='chain').map(([id,x])=><label key={id}><input type="checkbox" name="choices" value={id}/> {x.name}</label>)}{save}</form>
+ <h2>链式中转</h2><p>按勾选顺序依次中转（先勾选的为第一跳）。客户端仍只看到入口节点。</p><form onSubmit={send('chain')}><input name="name" required placeholder="链路名称"/>{rows(data.exits).filter(([,x])=>x.kind!=='pool'&&x.kind!=='chain').map(([id,x])=><label key={id}><input type="checkbox" name="choices" value={id}/> {x.name}</label>)}{save}</form></section>
  if(page===7)return <section><h2>生成自签名证书</h2><form onSubmit={send('selfCert')}><p>仅用于可手动导入信任的环境，客户端要单独信任证书。</p><select name="server" required><Options items={machines}/></select><input name="host" required placeholder="域名"/>{save}</form></section>
  return null
 }

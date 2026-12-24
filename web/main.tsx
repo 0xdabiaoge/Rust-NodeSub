@@ -96,11 +96,12 @@ function App(){
  {op==='certRef'&&<Field n="cert" t="证书别名" d={x.cert} required/>}
  {op==='port'&&<><Field n="port" t="监听端口（0 随机）" type="number" d={x.port}/><Field n="public_port" t="对外端口（0 按映射池或同监听）" type="number" d={x.public_port}/></>}
  {['machine','member','listener','source','exit'].includes(op)&&<Field n="name" t="名称" required/>}
- {op==='machine'&&<><Field n="host" t="默认发布 IP 或域名（IPv6 无方括号）" required/><Field n="pool" t="端口池" d="20000-39999" required/><Field n="mappings" t="可选 NAT 映射，如 20000-20009=30000-30009"/><Field n="stats" t="本机统计端口（0 关闭，启用前确认核心标签）" type="number" d="0"/></>}
- {op==='listener'&&<><Select n="server" t="服务器" items={machines}/><div className="grid"><Select n="kind" t="协议" items={['vless','vmess','trojan','tuic','hysteria2','anytls','shadowsocks']}/><Select n="transport" t="传输" items={['ws','xhttp']} blank="协议默认"/><Select n="tls" t="安全" items={['tls','reality']} blank="无（仅 SS）" d="tls"/></div>
+ {op==='machine'&&<><Field n="host" t="默认发布 IP 或域名（IPv6 无方括号）" required/><Field n="pool" t="端口池" d="20000-39999" required/><Field n="mappings" t="可选 NAT 映射，如 20000-20009=30000-30009"/><Field n="stats" t="本机统计端口（0 关闭；Xray 请填 0）" type="number" d="0"/><Select n="core" t="代理核心" items={['biao-box','sing-box','xray']} d="biao-box"/><Field n="release" t="核心版本" d="v1.0.1"/></>}
+ {op==='listener'&&<><Select n="server" t="服务器" items={machines}/><div className="grid"><Select n="kind" t="协议" items={['vless','vmess','trojan','tuic','hysteria2','anytls','shadowsocks','hysteria','naive','forward']}/><Select n="transport" t="传输" items={['ws','http','httpupgrade','grpc','quic','xhttp','kcp']} blank="tcp/默认"/><Select n="tls" t="安全" items={['tls','reality']} blank="无" d="tls"/></div>
  <div className="grid"><Field n="listen" t="监听地址" d="0.0.0.0"/><Field n="port" t="端口（0 随机）" d="0" type="number"/></div>
  <div className="grid"><Field n="host" t="发布地址（默认跟随服务器）"/><Field n="public_port" t="映射端口（0 按映射池或同监听）" type="number" d="0"/></div>
  <Field n="sni" t="SNI / Reality 握手域名"/><Field n="cert" t="TLS 证书别名（被控机 certs 下的 .crt 和 .key）"/><Field n="path" t="WS / XHTTP 路径" d="/"/>
+ <div className="grid"><Field n="forward_host" t="转发目标（forward）"/><Field n="forward_port" t="转发端口" type="number"/><Select n="network" t="转发网络" items={['tcp','udp']} blank="tcp+udp"/></div>
  <details><summary>Reality 密钥</summary><Field n="private_key" t="私钥" type="password"/><Field n="public_key" t="公钥"/><Field n="sid" t="Short ID"/></details></>}
  {['listener','route'].includes(op)&&<Select n="exit" t="出站" items={exits} blank="本机直连" d={x.exit}/>}
  {op==='grant'&&!id&&<Select n="listener" t="入站" items={listeners}/>}

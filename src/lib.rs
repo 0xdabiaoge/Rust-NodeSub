@@ -4,6 +4,8 @@ use serde_json::{Value,json};
 use std::collections::BTreeMap;
 use sha2::{Sha256,Digest};
 
+pub mod cores;
+
 pub fn hash(s:&str)->String { format!("{:x}",Sha256::digest(s.as_bytes())) }
 pub fn id()->String {uuid::Uuid::new_v4().to_string()}
 pub fn credential(kind:&str)->String{
@@ -38,10 +40,21 @@ pub struct Exit {
 pub struct Inbound {
  pub name:String,pub kind:String,pub listen:String,pub port:u16,pub host:String,pub public_port:u16,
  pub tls:String,pub sni:String,pub cert:String,pub private_key:String,pub public_key:String,pub sid:String,
- pub transport:String,pub path:String,pub exit:String
+ pub transport:String,pub path:String,pub exit:String,
+ /// Port-forward target (kind == "forward")
+ pub forward_host:String, pub forward_port:u16, pub network:String,
 }
 #[derive(Clone,Serialize,Deserialize,Default)]
-pub struct Plan {pub release:String,pub revision:u64,pub stats:u16,pub entries:Vec<(Inbound,Vec<Account>,Exit)>,pub certificates:BTreeMap<String,(String,String)>}
+#[serde(default)]
+pub struct Plan {
+ pub release:String,
+ pub revision:u64,
+ pub stats:u16,
+ pub entries:Vec<(Inbound,Vec<Account>,Exit)>,
+ pub certificates:BTreeMap<String,(String,String)>,
+ /// Active proxy core on the machine: biao-box | sing-box | xray
+ pub core:String,
+}
 #[derive(Serialize,Deserialize,Default)]
 #[serde(default)]
 pub struct Report {
@@ -80,26 +93,36 @@ impl Delivery{
    accounts.retain(|a|{
     let Some(l)=self.limits.get(&a.name)else{return true};
     let amount=|direction:&str|*totals.get(&format!("{}/{direction}",a.name)).unwrap_or(&0);
-    (l.expires==0||now()<l.expires)&&!(l.shared&&self.pause_shared)&&
-      l.ceiling.is_none_or(|c|amount("up").saturating_add(amount("down"))<c&&(metering||!self.pause_shared))
-   })
+    let used=if metering{amount("up")+amount("down")}else if let Some(ceiling)=l.ceiling{ceiling.saturating_add(1)}else{0};
+    !l.shared&& (l.expires==0||l.expires>now()) && l.ceiling.map(|c|used<=c).unwrap_or(true)
+     || (l.shared && !self.pause_shared && (l.expires==0||l.expires>now()) && l.ceiling.map(|c|used<=c).unwrap_or(true))
+   });
   }
   p
  }
 }
 pub fn valid_tag(tag:&str)->bool{
  let Some(s)=tag.strip_prefix('v') else{return false};
+ // Allow Xray-style date tags: v26.12.22 (still 3 numeric parts)
  s.split('.').count()==3 && s.split('.').all(|v|!v.is_empty()&&v.len()<=6&&v.bytes().all(|b|b.is_ascii_digit()))
 }
 impl Exit{
  pub fn validate(&self)->Result<()>{
+  if matches!(self.kind.as_str(),"pool"|"chain"){
+   ensure!(!self.children.is_empty(),"出口池或链式中转缺少子节点");
+   for child in &self.children{child.validate_leaf()?;}
+   return Ok(())
+  }
+  self.validate_leaf()
+ }
+ fn validate_leaf(&self)->Result<()>{
   if self.kind=="node"{
    ensure!(matches!(self.raw["type"].as_str(),Some("shadowsocks"|"vless"|"vmess"|"hysteria2"|"tuic"|"trojan"|"anytls"|"socks"))&&valid_host(self.raw["server"].as_str().unwrap_or("")),"节点无效");
   }else{ensure!(valid_host(&self.host)&&self.port>0&&matches!(self.kind.as_str(),"http"|"socks"|"https"),"无效出口")}
   Ok(())
  }
- fn entry(&self,tag:&str)->Result<Value>{
-  self.validate()?;
+ pub fn entry(&self,tag:&str)->Result<Value>{
+  self.validate_leaf()?;
   let mut e=if self.kind=="node"{self.raw.clone()}else{
    json!({"type":if self.kind=="https"{"http"}else{self.kind.as_str()},"server":self.host,"server_port":self.port,"username":self.username,"password":self.password})
   };
@@ -113,22 +136,17 @@ pub fn valid_host(host:&str)->bool {
  (host.len()<=253 && host.split('.').all(|s|!s.is_empty() && s.len()<=63 && s.bytes().all(|c|c.is_ascii_alphanumeric()||c==b'-'))))
 }
 impl Inbound {
+ /// Backward-compatible validate assuming Biao-Box core.
  pub fn validate(&self)->Result<()> {
-  ensure!(self.name.len()<=256&&self.path.len()<=2048&&!self.path.chars().any(char::is_control),"名称或路径无效");
-  ensure!(self.port>0 && valid_host(&self.host) && self.listen.parse::<std::net::IpAddr>().is_ok(),"地址无效或端口为零");
-  ensure!(matches!(self.kind.as_str(),"vmess"|"vless"|"trojan"|"hysteria2"|"tuic"|"anytls"|"shadowsocks"),"协议不支持");
-  ensure!(matches!(self.transport.as_str(),""|"ws"|"xhttp") && (self.transport.is_empty()|| (matches!(self.kind.as_str(),"vmess"|"vless"|"trojan") && self.path.starts_with('/'))),"传输方式或路径不匹配");
-  ensure!(self.kind!="vmess"||self.transport!="xhttp","VMess 链接暂不支持 XHTTP");
-  if self.kind=="shadowsocks" {ensure!(self.tls.is_empty(),"SS 不支持此 TLS 选项");return Ok(())}
-  ensure!(valid_host(&self.sni),"请填写 SNI");
-  match self.tls.as_str(){
-   "tls"=>ensure!(!self.cert.is_empty() && self.cert.len()<=80 && self.cert.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_'),"证书别名无效"),
-   "reality"=>ensure!(self.kind=="vless" && self.transport!="ws" && self.private_key.len()==43 && self.public_key.len()==43 && self.private_key.bytes().chain(self.public_key.bytes()).all(|c|c.is_ascii_alphanumeric()||matches!(c,b'-'|b'_')) && self.sid.len()<=16 && self.sid.len()%2==0 && self.sid.bytes().all(|b|b.is_ascii_hexdigit()),"Reality 参数不匹配"),
-   _=>anyhow::bail!("需要 TLS 或 Reality")
-  }
-  Ok(())
+  self.validate_for(cores::CORE_BIAO)
+ }
+ pub fn validate_for(&self,core:&str)->Result<()> {
+  cores::validate_inbound(core,self)
  }
  pub fn outbound(&self,a:&Account)->Value {
+  if self.kind=="forward"{
+   return json!({"type":"direct","override_address":self.forward_host,"override_port":self.forward_port});
+  }
   let mut v=json!({"type":self.kind,"server":self.host,"server_port":if self.public_port==0{self.port}else{self.public_port}});
   if matches!(self.kind.as_str(),"vmess"|"vless"|"tuic"){v["uuid"]=json!(parts(&a.key).0)}
   if self.kind=="vmess"{v["security"]=json!("auto")}
@@ -141,60 +159,18 @@ impl Inbound {
     v["tls"]["reality"]=json!({"enabled":true,"public_key":self.public_key,"short_id":self.sid});
    }
   }
-  if !self.transport.is_empty(){v["transport"]=json!({"type":self.transport,"path":self.path});if self.transport=="xhttp"{v["transport"]["mode"]=json!("stream-one")}}
+  if !self.transport.is_empty(){
+   let mut t=json!({"type":self.transport,"path":self.path});
+   if self.transport=="xhttp"{t["mode"]=json!("stream-one")}
+   if self.transport=="grpc"{t["service_name"]=json!(self.path); t.as_object_mut().unwrap().remove("path");}
+   v["transport"]=t;
+  }
   v
  }
 }
 pub fn config(plan:&Plan)->Result<Value>{
- let mut ins=vec![];let mut outs=vec![json!({"type":"direct","tag":"local"})];
- let mut rules=vec![];let mut names=vec![];let mut single=vec![];
- for (i,accounts,exit) in &plan.entries {
-  i.validate()?;
-  if accounts.is_empty(){continue}
-  let tag=if i.kind=="shadowsocks"{
-   let t=format!("single-{}",accounts[0].name);single.push(t.clone());t
-  }else{format!("in-{}",i.port)};
-  let mut v=json!({"type":i.kind,"tag":tag,"listen":i.listen,"listen_port":i.port});
-  let mut users=vec![];
-  for a in accounts{
-   if i.kind!="shadowsocks"{names.push(&a.name);}
-   let mut user=json!({"name":a.name});
-   if matches!(i.kind.as_str(),"vmess"|"vless"|"tuic"){user["uuid"]=json!(parts(&a.key).0)}
-   if !matches!(i.kind.as_str(),"vless"|"vmess"){user["password"]=json!(parts(&a.key).1)}
-   users.push(user);
-  }
-  if i.kind=="shadowsocks" {
-   ensure!(accounts.len()==1,"SS 单用户入站");
-   v["method"]=json!("aes-256-gcm"); v["password"]=json!(accounts[0].key);
-  }else{v["users"]=json!(users)}
-  if i.tls=="tls"{
-   v["tls"]=json!({"enabled":true,"server_name":i.sni,"certificate_path":format!("/opt/rust-nodesub/certs/{}.crt",i.cert),"key_path":format!("/opt/rust-nodesub/certs/{}.key",i.cert)});
-  }else if i.tls=="reality"{
-   v["tls"]=json!({"enabled":true,"server_name":i.sni,"reality":{"enabled":true,"handshake":{"server":i.sni,"server_port":443},"private_key":i.private_key,"short_id":[i.sid]}});
-  }
-  if !i.transport.is_empty(){
-   v["transport"]=json!({"type":i.transport,"path":i.path});
-   if i.transport=="xhttp"{v["transport"]["mode"]=json!("auto")}
-  }
-  if !exit.kind.is_empty(){
-   let out=format!("out-{}",i.port);
-   if exit.kind=="pool"{
-    ensure!(exit.children.len()>=2,"出口池不完整");
-    let mut children=Vec::new();
-    for (index,child) in exit.children.iter().enumerate(){
-     let t=format!("{out}-{index}");outs.push(child.entry(&t)?);children.push(t);
-    }
-    outs.push(json!({"type":"urltest","tag":out,"outbounds":children,"interval":"5m","tolerance":80}));
-   }else{outs.push(exit.entry(&out)?)}
-   rules.push(json!({"inbound":[tag],"action":"route","outbound":out}));
-  }
-  ins.push(v);
- }
- let mut cfg=json!({"log":{"level":"warn"},"inbounds":ins,"outbounds":outs,"route":{"rules":rules,"final":"local"}});
- if plan.stats!=0{
-  cfg["experimental"]=json!({"v2ray_api":{"listen":format!("127.0.0.1:{}",plan.stats),"stats":{"enabled":true,"users":names,"inbounds":single}}});
- }
- Ok(cfg)
+ let core=if plan.core.is_empty(){cores::CORE_BIAO}else{plan.core.as_str()};
+ cores::build_config(core,plan)
 }
 #[cfg(test)]
 mod tests {
@@ -215,4 +191,9 @@ mod tests {
   let x=i.outbound(&Account{name:"user".into(),key:id()});assert!(!x.to_string().contains("PRIVATE"));
  }
  #[test] fn no_path_escape(){let i=Inbound{kind:"trojan".into(),listen:"::".into(),port:4343,host:"a.example".into(),sni:"a.example".into(),tls:"tls".into(),cert:"../a".into(),..Default::default()};assert!(i.validate().is_err());}
+ #[test] fn xray_tag_valid(){assert!(valid_tag("v26.12.22"));assert!(valid_tag("v1.14.11"));assert!(!valid_tag("1.14.11"));}
+ #[test] fn forward_rejects_tls(){
+  let i=Inbound{kind:"forward".into(),listen:"127.0.0.1".into(),port:9,host:"127.0.0.1".into(),forward_host:"1.1.1.1".into(),forward_port:443,tls:"tls".into(),..Default::default()};
+  assert!(i.validate_for(cores::CORE_SING).is_err());
+ }
 }

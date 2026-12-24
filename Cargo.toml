@@ -6,7 +6,7 @@ edition="2021"
 [features]
 default=["server","agent"]
 server=["dep:axum-server","dep:rustls","dep:axum","dep:rusqlite","dep:aes-gcm","dep:base64","dep:reqwest","dep:serde_yaml","dep:percent-encoding","dep:regex","dep:rcgen"]
-agent=["dep:tokio-tungstenite","dep:tonic","dep:prost","dep:futures-util","dep:libc","dep:reqwest","dep:flate2","dep:tar"]
+agent=["dep:tokio-tungstenite","dep:tonic","dep:prost","dep:futures-util","dep:libc","dep:reqwest","dep:flate2","dep:tar","dep:zip"]
 
 [dependencies]
 axum-server={version="0.7.3",features=["tls-rustls-no-provider"],optional=true}
@@ -17,10 +17,11 @@ percent-encoding={version="2",optional=true}
 rcgen={version="0.13",optional=true}
 flate2={version="1",optional=true}
 tar={version="0.4",optional=true}
+zip={version="2",optional=true,default-features=false,features=["deflate"]}
 anyhow="1"
 serde={version="1",features=["derive"]}
 serde_json="1"
-uuid={version="1",features=["v4"]}
+uuid={version="=1.18.1",features=["v4"]}
 tokio={version="1",features=["full"]}
 chrono="0.4"
 url="2"

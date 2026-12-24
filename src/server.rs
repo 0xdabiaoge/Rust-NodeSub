@@ -25,6 +25,7 @@ struct Machine{
  mappings:String,low_ports:bool,unavailable:Vec<u16>,
  receipts:Map<String>,pending:Map<String>,pending_hash:String,ledger_id:String,
  ever_applied:bool,probe_interval:u64,latency:Map<i64>,probe_at:i64,pause_shared:bool,release:String,previous_release:Option<String>,failures:Usage,checks:Map<bool>,
+ core:String,
  revision:u64,
  certificates:Map<String>,
  name:String,host:String,pool:String,stats:u16,
@@ -103,15 +104,19 @@ impl Data{
   g.limit.active(g.used()) && self.members.get(&g.member).is_some_and(|m|m.limit.active(self.usage(&g.member)))
  }
  fn plan(&self,s:&str)->anyhow::Result<Plan>{
-  let mut p=Plan{release:self.machines[s].release.clone(),stats:self.machines[s].stats,revision:self.machines[s].revision,..Default::default()};
+  let machine=&self.machines[s];
+  let core=if machine.core.is_empty(){cores::CORE_BIAO.to_string()}else{machine.core.clone()};
+  ensure!(cores::valid_core(&core),"核心类型无效");
+  let mut p=Plan{release:machine.release.clone(),stats:machine.stats,revision:machine.revision,core:core.clone(),..Default::default()};
   for (k,l) in &self.listeners{
    if l.server!=s{continue}
    let users=self.grants.iter().filter(|(_,g)|g.listener==*k && self.active(g)).map(|(key,g)|Account{name:key.clone(),key:g.key.clone()}).collect();
    let mut e=if l.i.exit.is_empty(){Exit::default()}else{self.exits.get(&l.i.exit).context("出口不存在")?.clone()};
-   if e.kind=="pool"{
-    e.children=e.choices.iter().map(|k|self.exits.get(k).cloned().context("出口池成员失效")).collect::<anyhow::Result<Vec<_>>>()?;
+   if matches!(e.kind.as_str(),"pool"|"chain"){
+    e.children=e.choices.iter().map(|k|self.exits.get(k).cloned().context("出口池或链式成员失效")).collect::<anyhow::Result<Vec<_>>>()?;
    }
-   let input=l.i.clone();
+   let mut input=l.i.clone();
+   input.validate_for(&core)?;
    if input.tls=="tls"{
     if let Some((owner,cert,key))=self.certificates.get(&input.cert){
      ensure!(owner==s,"证书不属于该服务器");
@@ -255,7 +260,11 @@ impl Data{
     let pool=val["pool"].as_str().context("端口池")?.to_owned();ports(&pool)?;
     let stats:u16=serde_json::from_value(val["stats"].clone())?;ensure!(stats==0||stats>=1024,"统计端口无效");
     let mapping=val["mappings"].as_str().unwrap_or("").to_string();mappings(&ports(&pool)?,&mapping)?;
-    self.machines.insert(new.clone(),Machine{name,host,pool,stats,mappings:mapping,..Default::default()});
+    let core=val["core"].as_str().unwrap_or(cores::CORE_BIAO).to_string();
+    ensure!(cores::valid_core(&core),"核心类型无效");
+    let release=val["release"].as_str().unwrap_or(cores::default_release(&core)).to_string();
+    ensure!(valid_tag(&release),"核心版本无效");
+    self.machines.insert(new.clone(),Machine{name,host,pool,stats,mappings:mapping,core,release,..Default::default()});
    }
    "retry"=>self.machines.get_mut(key).context("服务器不存在")?.revision+=1,
    "ticket"=>{
@@ -320,16 +329,30 @@ impl Data{
     let (port,public)=self.allocate(&l.server,key,port,serde_json::from_value(val["public_port"].clone())?)?;
     let l=self.listeners.get_mut(key).unwrap();l.i.port=port;l.i.public_port=public;
    }
-   "exit"=>{let mut e:Exit=serde_json::from_value(val)?;e.raw=Value::Null;e.children.clear();e.choices.clear();ensure!(valid_host(&e.host)&&e.port>0&&matches!(e.kind.as_str(),"http"|"https"|"socks"),"出口无效");self.exits.insert(new.clone(),e);}
+   "exit"=>{let mut e:Exit=serde_json::from_value(val)?;e.raw=Value::Null;e.children.clear();
+    if matches!(e.kind.as_str(),"pool"|"chain"){
+     ensure!(!e.choices.is_empty(),"请选择出口成员");
+     ensure!(e.choices.iter().all(|c|self.exits.contains_key(c)),"出口成员不存在");
+    }else{
+     e.choices.clear();
+     ensure!(valid_host(&e.host)&&e.port>0&&matches!(e.kind.as_str(),"http"|"https"|"socks"),"出口无效");
+    }
+    e.validate()?;self.exits.insert(new.clone(),e);}
    "listener"=>{
     let mut l:Listener=serde_json::from_value(val)?;
     let a=self.machines.get(&l.server).context("服务器不存在")?;
+    let core=if a.core.is_empty(){cores::CORE_BIAO.to_string()}else{a.core.clone()};
     if l.i.host.is_empty(){l.i.host=a.host.clone()}
+    if l.i.kind=="forward"{
+     ensure!(l.i.forward_port>0 && valid_host(&l.i.forward_host),"端口转发目标无效");
+     // Forward entries are not member credentials; skip grant later.
+    }
     (l.i.port,l.i.public_port)=self.allocate(&l.server,"",l.i.port,l.i.public_port)?;
-
-    l.i.validate()?;let s=l.server.clone();
+    l.i.validate_for(&core)?;let s=l.server.clone();
+    let is_forward=l.i.kind=="forward";
     self.listeners.insert(new.clone(),l);
-    self.grant(&new,m)?;self.plan(&s)?;
+    if !is_forward && !m.is_empty(){self.grant(&new,m)?;}
+    self.plan(&s)?;
    }
    "grant"=>{self.grant(key,m)?;}
    "route"=>{let exit=val.as_str().context("出口")?;ensure!(exit.is_empty()||self.exits.contains_key(exit),"出口不存在");self.listeners.get_mut(key).context("入站不存在")?.i.exit=exit.into();}
@@ -345,6 +368,24 @@ impl Data{
     l.i.cert=val["cert"].as_str().context("别名")?.to_owned();l.i.validate()?;
     let server=l.server.clone();self.plan(&server)?;
    }
+   "setCore"=>{
+    let m=self.machines.get_mut(key).context("服务器不存在")?;
+    let core=val["core"].as_str().context("核心")?.to_string();
+    ensure!(cores::valid_core(&core),"核心类型无效");
+    let release=val["release"].as_str().unwrap_or(cores::default_release(&core)).to_string();
+    ensure!(valid_tag(&release),"核心版本无效");
+    // Changing core bumps revision so agents re-apply.
+    m.core=core;m.release=release;m.revision=m.revision.saturating_add(1);m.applied.clear();
+   }
+   op @ ("exitPool"|"exitChain")=>{
+    let name=val["name"].as_str().context("名称")?.to_string();
+    let kind=if op=="exitPool"{"pool"}else{"chain"};
+    let choices:Vec<String>=serde_json::from_value(val["choices"].clone()).unwrap_or_default();
+    ensure!(choices.len()>=(if kind=="pool"{2}else{1}),"请选择出口成员");
+    ensure!(choices.iter().all(|c|self.exits.contains_key(c)),"出口成员不存在");
+    ensure!(choices.iter().all(|c|!matches!(self.exits[c].kind.as_str(),"pool"|"chain")),"不能嵌套池或链");
+    self.exits.insert(new.clone(),Exit{name,kind:kind.into(),choices,..Default::default()});
+   }
    op=>return self.manage(op,key,val)
   } Ok(json!({"id":new}))
  }
@@ -358,6 +399,11 @@ async fn protect_admin(State(app):State<Shared>,req:axum::extract::Request,next:
  next.run(req).await
 }
 fn denied()->Response{StatusCode::UNAUTHORIZED.into_response()}
+async fn matrix(State(app):State<Shared>,h:HeaderMap,Path(core):Path<String>)->Response{
+ if !app.lock().unwrap().allowed(&h){return denied()}
+ if !cores::valid_core(&core){return (StatusCode::BAD_REQUEST,"未知核心").into_response()}
+ Json(cores::matrix_json(&core)).into_response()
+}
 async fn state(State(app):State<Shared>,h:HeaderMap)->Response{
  let a=app.lock().unwrap();if !a.allowed(&h){return denied()}
  let mut data=json!(&a.data);data.as_object_mut().unwrap().remove("overrides");
@@ -430,6 +476,7 @@ async fn ws(State(app):State<Shared>,Path(s):Path<String>,h:HeaderMap,w:WebSocke
  })
 }
 fn uri(i:&Inbound,key:&str)->String{
+ if i.kind=="forward"{return String::new()}
  if i.kind=="vmess"{
   return format!("vmess://{}",STANDARD.encode(json!({"v":"2","ps":i.name,"add":i.host,"port":if i.public_port==0{i.port}else{i.public_port},"id":key,"aid":0,"scy":"auto","net":if i.transport.is_empty(){"tcp"}else{&i.transport},"type":"none","path":i.path,"tls":"tls","sni":i.sni}).to_string()))
  }
@@ -444,8 +491,11 @@ fn uri(i:&Inbound,key:&str)->String{
    q.append_pair("security",&i.tls).append_pair("type",if i.transport.is_empty(){"tcp"}else{&i.transport});
    if scheme=="vless"{q.append_pair("encryption","none");}
    if i.tls=="reality"{q.append_pair("pbk",&i.public_key).append_pair("sid",&i.sid).append_pair("fp","chrome");}
-   if !i.transport.is_empty(){q.append_pair("path",&i.path);}
+   if !i.transport.is_empty(){
+    if i.transport=="grpc"{q.append_pair("serviceName",&i.path);}else{q.append_pair("path",&i.path);}
+   }
    if i.transport=="xhttp"{q.append_pair("mode","stream-one");}
+   if matches!(i.transport.as_str(),"http"|"httpupgrade"){q.append_pair("host",&i.sni);}
   }
  }
  url.set_fragment(Some(&percent_encoding::utf8_percent_encode(&i.name,percent_encoding::NON_ALPHANUMERIC).to_string()));url.to_string()
@@ -552,7 +602,7 @@ async fn main()->anyhow::Result<()>{
  .route("/install",get(||async{include_str!("../deploy/install.sh")}))
  .route("/artifact/{name}",get(artifact))
  .route("/api/maintenance",get(maintenance::status).post(maintenance::submit).layer(axum::extract::DefaultBodyLimit::max(2048)))
- .route("/api/state",get(state)).route("/api/action",post(action))
+ .route("/api/state",get(state)).route("/api/action",post(action)).route("/api/matrix/{core}",get(matrix))
  .route("/enroll/{id}",post(enroll).layer(axum::extract::DefaultBodyLimit::max(1024))).route("/ws/{id}",get(ws)).route("/s/{token}",get(share))
  .route("/api/reveal/{kind}/{id}",post(reveal))
  .route("/api/cache/{tag}/{arch}",post(cache::prepare))

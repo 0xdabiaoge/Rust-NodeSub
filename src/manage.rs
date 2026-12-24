@@ -72,13 +72,17 @@ impl Data{
     let old=self.listeners.get(k).context("入站不存在")?.clone();
     let mut new=if op=="undoListener"{self.ops.previous.get(k).context("没有历史版本")?.clone()}else{
      let mut fields=json!(old);
-     for name in ["host","name","listen","sni","cert","tls","transport","path","public_key","private_key","sid","exit"]{
+     for name in ["host","name","listen","sni","cert","tls","transport","path","public_key","private_key","sid","exit","forward_host","forward_port","network"]{
       if let Some(x)=v.get(name){if name!="private_key"||x!=""{fields[name]=x.clone()}}
      }
      serde_json::from_value(fields)?
     };
     new.i.port=old.i.port;new.i.public_port=old.i.public_port;
-    new.i.validate()?;
+    let core={
+     let server=&self.machines.get(&old.server).context("服务器不存在")?.core;
+     if server.is_empty(){cores::CORE_BIAO.to_string()}else{server.clone()}
+    };
+    new.i.validate_for(&core)?;
     let server=old.server.clone();
     self.ops.previous.insert(k.into(),old);self.listeners.insert(k.into(),new);self.plan(&server)?;
    }
@@ -87,10 +91,11 @@ impl Data{
     let e=Exit{name:value("name").into(),kind:"node".into(),raw:n.sing,..Default::default()};
     e.validate()?;self.exits.insert(key.clone(),e);
    }
-   "pool"=>{
+   op @ ("pool"|"chain")=>{
     let choices:Vec<String>=serde_json::from_value(v["choices"].clone())?;
-    ensure!((2..=128).contains(&choices.len())&&choices.iter().collect::<std::collections::HashSet<_>>().len()==choices.len()&&choices.iter().all(|x|self.exits.get(x).is_some_and(|e|e.kind!="pool")),"请选择两个以上独立出口");
-    self.exits.insert(key.clone(),Exit{name:value("name").into(),kind:"pool".into(),choices,..Default::default()});
+    let min=if op=="pool"{2}else{1};
+    ensure!((min..=128).contains(&choices.len())&&choices.iter().collect::<std::collections::HashSet<_>>().len()==choices.len()&&choices.iter().all(|x|self.exits.get(x).is_some_and(|e|!matches!(e.kind.as_str(),"pool"|"chain"))),"出口成员无效");
+    self.exits.insert(key.clone(),Exit{name:value("name").into(),kind:op.into(),choices,..Default::default()});
    }
    "selfCert"=>{
     let host=value("host");ensure!(valid_host(host),"域名无效");
@@ -101,11 +106,14 @@ impl Data{
    }
    "upgrade"=>{
     let tag=value("tag");ensure!(tag.is_empty()||valid_tag(tag),"需要 v主版.次版.补丁版");
+    let core=value("core");
+    if !core.is_empty(){ensure!(cores::valid_core(core),"核心类型无效");}
     for server in v["servers"].as_array().context("未选择机器")?{
      let a=self.machines.get_mut(server.as_str().context("服务器编号")?).context("服务器不存在")?;
      let previous=a.release.clone();
      a.release=if v["rollback"]==true{a.previous_release.clone().context("没有上一个版本")?}else{tag.into()};
      a.previous_release=Some(previous);a.revision+=1;
+     if !core.is_empty(){a.core=core.into();}
     }
    }
    "schedule"=>{

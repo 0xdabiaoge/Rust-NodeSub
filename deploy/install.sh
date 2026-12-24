@@ -78,6 +78,28 @@ mv "agent-$arch" "$home/bin/nodesub-agent"
 mv "core-$arch" "$home/bin/nodesub-biao-box"
 chmod 700 "$home/bin/nodesub-agent"
 chmod 755 "$home/bin/nodesub-biao-box"
+# Multi-core launcher (switches on core.kind written by agent)
+if [ -f nodesub-run-core ]; then
+  mv nodesub-run-core "$home/bin/nodesub-run-core"
+else
+  cat >"$home/bin/nodesub-run-core" <<'WRAP'
+#!/bin/sh
+set -eu
+HOME_DIR="/opt/rust-nodesub"
+KIND=$(tr -d " 	
+" <"$HOME_DIR/core.kind" 2>/dev/null || echo biao-box)
+CFG="$HOME_DIR/core.json"
+RUNTIME="$HOME_DIR/runtime"
+case "$KIND" in
+  xray) exec "$HOME_DIR/bin/nodesub-xray" run -c "$CFG" ;;
+  sing-box) exec "$HOME_DIR/bin/nodesub-sing-box" run -D "$RUNTIME" -c "$CFG" ;;
+  *) exec "$HOME_DIR/bin/nodesub-biao-box" run -D "$RUNTIME" -c "$CFG" ;;
+esac
+WRAP
+fi
+chmod 755 "$home/bin/nodesub-run-core"
+printf 'biao-box
+' >"$home/core.kind"
 "$home/bin/nodesub-agent" --check-core || fail '核心识别失败'
 printf 'wss://%s/ws/%s\n' "${origin#https://}" "$server" >"$home/endpoint"
 cd "$home"
@@ -87,8 +109,8 @@ for role in core agent;do
  args=''
  if [ "$role" = core ];then
   user=nodesubcore
-  cmd=$home/bin/nodesub-biao-box
-  args="run -D $home/runtime -c $home/core.json"
+  cmd=$home/bin/nodesub-run-core
+  args=""
  fi
  if [ "$init" = systemd ];then
   unit="/etc/systemd/system/nodesub-$role.service"
