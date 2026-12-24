@@ -165,9 +165,10 @@ impl Ledger{
   let old=fs::read("core.json").ok();
   
   let open=listeners();
-  let prior=old.as_ref().and_then(|b|serde_json::from_slice(b).ok()).map(|c|watched(&c)).unwrap_or_default();
-  for endpoint in watched(&cfg){
-   ensure!(!open.contains(&endpoint)||prior.contains(&endpoint),"系统端口 {} 已占用",endpoint.1);
+  let prior_ports:std::collections::BTreeSet<u16>=old.as_ref().and_then(|b|serde_json::from_slice(b).ok()).map(|c|watched(&c).into_iter().map(|(_,_,p)|p).collect()).unwrap_or_default();
+  for (expect_udp, expect_tcp, port) in watched(&cfg){
+   let conflict=(expect_tcp&&open.contains(&(false,port)))||(expect_udp&&open.contains(&(true,port)));
+   ensure!(!conflict||prior_ports.contains(&port),"系统端口 {} 已占用",port);
   }
   save("candidate.json",&bytes)?;
   let (uid,gid)=account()?;
@@ -234,12 +235,32 @@ fn listeners()->std::collections::BTreeSet<(bool,u16)>{
  }
  result
 }
-fn watched(cfg:&serde_json::Value)->Vec<(bool,u16)>{
+/// Returns (expect_udp, expect_tcp, port). Dual-stack forwards expect either.
+fn watched(cfg:&serde_json::Value)->Vec<(bool,bool,u16)>{
  cfg["inbounds"].as_array().into_iter().flatten().filter_map(|v|{
   let ty=v["type"].as_str().or_else(||v["protocol"].as_str()).unwrap_or("");
-  let udp=matches!(ty,"hysteria2"|"tuic"|"dokodemo-door");
   let port=v["listen_port"].as_u64().or_else(||v["port"].as_u64())? as u16;
-  Some((udp || ty=="forward" || ty=="direct", port))
+  let transport=v["transport"]["type"].as_str()
+   .or_else(||v["streamSettings"]["network"].as_str())
+   .unwrap_or("");
+  let network=v["network"].as_str()
+   .or_else(||v["settings"]["network"].as_str())
+   .unwrap_or("");
+  let udp_proto=matches!(ty,"hysteria2"|"hysteria"|"tuic"|"naive")
+   || matches!(transport,"quic"|"kcp");
+  let forward=matches!(ty,"forward"|"direct"|"dokodemo-door");
+  let (expect_udp, expect_tcp)=if forward{
+   match network{
+    "tcp"=> (false,true),
+    "udp"=> (true,false),
+    _=> (true,true), // dual: either socket proves the forward is up
+   }
+  }else if udp_proto{
+   (true,false)
+  }else{
+   (false,true)
+  };
+  Some((expect_udp, expect_tcp, port))
  }).collect()
 }
 fn inspect()->std::collections::BTreeMap<String,bool>{
@@ -247,8 +268,11 @@ fn inspect()->std::collections::BTreeMap<String,bool>{
  let Ok(cfg)=serde_json::from_slice(&bytes)else{return Default::default()};
  let open=listeners();let running=generation().is_some();
  let mut checks=std::collections::BTreeMap::new();
- for (udp,port) in watched(&cfg){
-  checks.insert(port.to_string(),running&&open.contains(&(udp,port)));
+ for (expect_udp, expect_tcp, port) in watched(&cfg){
+  let udp_ok=open.contains(&(true,port));
+  let tcp_ok=open.contains(&(false,port));
+  let ok=running&&((expect_udp&&udp_ok)||(expect_tcp&&tcp_ok));
+  checks.insert(port.to_string(),ok);
  }
  checks
 }
