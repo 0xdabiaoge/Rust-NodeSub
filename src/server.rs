@@ -308,13 +308,15 @@ impl Data{
     if self.listeners.contains_key(key){
      ensure!(!self.grants.values().any(|g|g.listener==key&&!g.limit.disabled),"先停用全部关联凭据");
      let l=&self.listeners[key];
-     let a=&self.machines[&l.server];
-     ensure!((!a.ever_applied&&a.seen==0&&!a.blocked) || (!a.blocked&&a.seen>now()-60 && a.applied==hash(&serde_json::to_string(&self.plan(&l.server)?)?)),"请等待 Agent 确认停用");
+     let server=l.server.clone();
+     let a=&self.machines[&server];
+     ensure!((!a.ever_applied&&a.seen==0&&!a.blocked) || (!a.blocked&&a.seen>now()-60 && a.applied==hash(&serde_json::to_string(&self.plan(&server)?)?)),"请等待 Agent 确认停用");
      for g in self.grants.values().filter(|g|g.listener==key){*self.archived.entry(g.member.clone()).or_default()+=g.up+g.down;}
      for (uid,g) in &self.grants{
       if g.listener==key{for dir in ["up","down"]{self.counters.remove(&format!("{uid}/{dir}"));}}
      }
      self.grants.retain(|_,g|g.listener!=key);self.listeners.remove(key);self.ops.previous.remove(key);
+     if let Some(m)=self.machines.get_mut(&server){m.revision=m.revision.saturating_add(1);}
     }else if self.sources.contains_key(key){
      ensure!(!self.members.values().any(|m|m.external.iter().any(|k|k==key)),"请先解除成员关联");
      self.sources.remove(key);
