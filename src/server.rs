@@ -110,13 +110,19 @@ impl Data{
   let mut p=Plan{release:machine.release.clone(),stats:machine.stats,revision:machine.revision,core:core.clone(),..Default::default()};
   for (k,l) in &self.listeners{
    if l.server!=s{continue}
-   let users=self.grants.iter().filter(|(_,g)|g.listener==*k && self.active(g)).map(|(key,g)|Account{name:key.clone(),key:g.key.clone()}).collect();
+   let users:Vec<Account>=self.grants.iter().filter(|(_,g)|g.listener==*k && self.active(g)).map(|(key,g)|Account{name:key.clone(),key:g.key.clone()}).collect();
    let mut e=if l.i.exit.is_empty(){Exit::default()}else{self.exits.get(&l.i.exit).context("出口不存在")?.clone()};
    if matches!(e.kind.as_str(),"pool"|"chain"){
     e.children=e.choices.iter().map(|k|self.exits.get(k).cloned().context("出口池或链式成员失效")).collect::<anyhow::Result<Vec<_>>>()?;
    }
    let mut input=l.i.clone();
-   input.validate_for(&core)?;
+   // Idle listeners incompatible with the selected core are omitted from the
+   // plan so leftover test inbounds cannot brick a core switch. Listeners
+   // with active grants still fail validation.
+   if let Err(err)=input.validate_for(&core){
+    if users.is_empty(){continue;}
+    return Err(err);
+   }
    if input.tls=="tls"{
     if let Some((owner,cert,key))=self.certificates.get(&input.cert){
      ensure!(owner==s,"证书不属于该服务器");
