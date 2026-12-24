@@ -3,13 +3,20 @@ set -eu
 HOME_DIR="/opt/rust-nodesub"
 KIND="biao-box"
 if [ -r "$HOME_DIR/core.kind" ]; then
-  KIND=$(tr -d " 	
-" <"$HOME_DIR/core.kind")
+  KIND=$(tr -d "[:space:]" <"$HOME_DIR/core.kind")
 fi
 CFG="$HOME_DIR/core.json"
 RUNTIME="$HOME_DIR/runtime"
 case "$KIND" in
-  xray) exec "$HOME_DIR/bin/nodesub-xray" run -c "$CFG" ;;
-  sing-box) exec "$HOME_DIR/bin/nodesub-sing-box" run -D "$RUNTIME" -c "$CFG" ;;
-  *) exec "$HOME_DIR/bin/nodesub-biao-box" run -D "$RUNTIME" -c "$CFG" ;;
+  xray) BIN="$HOME_DIR/bin/nodesub-xray" ;;
+  sing-box) BIN="$HOME_DIR/bin/nodesub-sing-box" ;;
+  *) BIN="$HOME_DIR/bin/nodesub-biao-box" ;;
+esac
+if [ "$#" -gt 0 ]; then
+  exec "$BIN" "$@"
+fi
+case "$KIND" in
+  xray) exec "$BIN" run -c "$CFG" ;;
+  sing-box) exec "$BIN" run -D "$RUNTIME" -c "$CFG" ;;
+  *) exec "$BIN" run -D "$RUNTIME" -c "$CFG" ;;
 esac

@@ -1,6 +1,23 @@
 import {Catalog,Stages} from './catalog'
 import React,{useState} from 'react'
 const rows=(v:any)=>Object.entries<any>(v||{})
+function ChainEditor({exits,onSave,busy}:{exits:any,onSave:(name:string,choices:string[])=>void,busy:boolean}){
+ const available=rows(exits).filter(([,x]:any)=>x.kind!=='pool'&&x.kind!=='chain')
+ const [order,setOrder]=useState<string[]>([])
+ const [name,setName]=useState('')
+ const unused=available.filter(([id]:any)=>!order.includes(id))
+ return <div>
+  <p>按添加顺序中转（可上移/下移/移除）。客户端仍只看到入口节点。</p>
+  <label>链路名称<input value={name} onChange={e=>setName(e.target.value)} required placeholder="链路名称"/></label>
+  <div>{order.map((id,i)=><div className="line" key={id}><span>{i+1}. {exits[id]?.name||id}</span><span>
+   <button type="button" disabled={i===0} onClick={()=>setOrder(o=>{const n=[...o];[n[i-1],n[i]]=[n[i],n[i-1]];return n})}>上移</button>
+   <button type="button" disabled={i===order.length-1} onClick={()=>setOrder(o=>{const n=[...o];[n[i+1],n[i]]=[n[i],n[i+1]];return n})}>下移</button>
+   <button type="button" onClick={()=>setOrder(o=>o.filter(x=>x!==id))}>移除</button>
+  </span></div>)}</div>
+  <label>添加一跳<select defaultValue="" onChange={e=>{const v=e.target.value;if(v){setOrder(o=>[...o,v]);e.target.value=''}}}><option value="">选择出口…</option>{unused.map(([id,x]:any)=><option key={id} value={id}>{x.name}</option>)}</select></label>
+  <button className="primary" disabled={busy||!name.trim()||order.length<1} onClick={()=>onSave(name.trim(),order)}>{busy?'正在保存':'确认'}</button>
+ </div>
+}
 const size=(n:number)=>(n/1048576).toFixed(2)+' MiB'
 const when=(n:number)=>new Date(n*1000).toLocaleString()
 function Options({items}:{items:any}){
@@ -30,9 +47,13 @@ export function Ops({page,data,token,refresh,show,open,E,reveal}:any){
  function send(op:string,id=''){
   return (e:any)=>{
    e.preventDefault()
-   const form=new FormData(e.currentTarget),v:any=Object.fromEntries(form)
-   for(const key of ['listeners','servers','choices'])v[key]=form.getAll(key)
-   for(const key of ['sort','dedup','rollback','hide_failed'])v[key]=form.has(key)
+   let v:any
+   if(e._chain){v={name:e._chain.name,choices:e._chain.choices}}
+   else{
+    const form=new FormData(e.currentTarget);v=Object.fromEntries(form)
+    for(const key of ['listeners','servers','choices'])v[key]=form.getAll(key)
+    for(const key of ['sort','dedup','rollback','hide_failed'])v[key]=form.has(key)
+   }
    if(['upgrade','batch','rebind'].includes(op)&&!confirm('确认对选中服务器或入站执行操作？'))return
    task(async()=>{
     if(op==='rebind'){
@@ -109,7 +130,7 @@ export function Ops({page,data,token,refresh,show,open,E,reveal}:any){
  }}/></label></section></>
  if(page===5)return <section><h2>从 URI 建立出口</h2><form onSubmit={send('exitNode')}><label>名称<input name="name" required/></label><label>单个节点链接<input type="password" name="uri" required/></label>{save}</form>
  <h2>自动选择出口池</h2><p>核心将通过候选出口定期访问延迟测试目标。仅选择获授权的出口。</p><form onSubmit={send('pool')}><input name="name" required placeholder="集合名称"/>{rows(data.exits).filter(([,x])=>x.kind!=='pool'&&x.kind!=='chain').map(([id,x])=><label key={id}><input type="checkbox" name="choices" value={id}/> {x.name}</label>)}{save}</form>
- <h2>链式中转</h2><p>按勾选顺序依次中转（先勾选的为第一跳）。客户端仍只看到入口节点。</p><form onSubmit={send('chain')}><input name="name" required placeholder="链路名称"/>{rows(data.exits).filter(([,x])=>x.kind!=='pool'&&x.kind!=='chain').map(([id,x])=><label key={id}><input type="checkbox" name="choices" value={id}/> {x.name}</label>)}{save}</form></section>
+ <h2>链式中转</h2><ChainEditor exits={data.exits} onSave={(name,choices)=>send('chain')({preventDefault(){},_chain:{name,choices}})} busy={busy}/></section>
  if(page===7)return <section><h2>生成自签名证书</h2><form onSubmit={send('selfCert')}><p>仅用于可手动导入信任的环境，客户端要单独信任证书。</p><select name="server" required><Options items={machines}/></select><input name="host" required placeholder="域名"/>{save}</form></section>
  return null
 }

@@ -33,13 +33,17 @@ struct Stats{#[prost(message,repeated,tag="1")] entries:Vec<Stat>}
 struct Ledger{config_hash:String,ledger_id:String,pid:String,previous:Usage,totals:Usage,applied:String,port:u16}
 fn save(path:&str,bytes:&[u8])->Result<()>{
  use std::io::Write;
+ use std::os::unix::fs::PermissionsExt;
  let tmp=format!("{path}.next");
  use std::os::unix::fs::OpenOptionsExt;
- let mut file=fs::OpenOptions::new().create(true).truncate(true).write(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&tmp)?;file.write_all(bytes)?;file.sync_all()?;
+ let mode=if path=="core.kind"{0o644}else{0o600};
+ let mut file=fs::OpenOptions::new().create(true).truncate(true).write(true).mode(mode).custom_flags(libc::O_NOFOLLOW).open(&tmp)?;file.write_all(bytes)?;file.sync_all()?;
  if path=="core.json" || path=="candidate.json" || path.starts_with("certs/") {
   ensure!(Command::new("chgrp").args(["nodesubcore",&tmp]).status()?.success(),"chgrp failed");
-  use std::os::unix::fs::PermissionsExt;
   fs::set_permissions(&tmp,fs::Permissions::from_mode(0o640))?;
+ }
+ if path=="core.kind"{
+  fs::set_permissions(&tmp,fs::Permissions::from_mode(0o644))?;
  }
  fs::rename(tmp,path)?;
  let parent=Path::new(path).parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or(Path::new("."));
@@ -168,6 +172,9 @@ impl Ledger{
   save("candidate.json",&bytes)?;
   let (uid,gid)=account()?;
   let core=if p.core.is_empty(){cores::CORE_BIAO.to_string()}else{p.core.clone()};
+  if Path::new("core.kind").exists(){
+   let _=save("previous.kind",&fs::read("core.kind")?);
+  }
   save("core.kind",core.as_bytes())?;
   let bin=core_bin();
   let args=cores::check_args(&core,"candidate.json");
@@ -179,9 +186,18 @@ impl Ledger{
   save("core.json",&bytes)?;
   let started=service("restart").is_ok();
   sleep(Duration::from_secs(2)).await;
-  if !started||generation().is_none()||inspect().values().any(|ok|!*ok){
+  let gen=generation();
+  let checks=inspect();
+  if !started||gen.is_none()||checks.values().any(|ok|!*ok){
+   let detail=if !started{
+    "systemctl restart 失败".to_string()
+   }else if gen.is_none(){
+    format!("进程未按预期启动（core={}）", current_core())
+   }else{
+    format!("端口检查失败 {:?}", checks)
+   };
    recover_apply()?;
-   anyhow::bail!("启动失败，已恢复原配置")
+   anyhow::bail!("启动失败，已恢复原配置：{detail}")
   }
   self.config_hash=hash(std::str::from_utf8(&bytes)?);self.applied=digest;self.port=p.stats;self.persist()?;
   fs::remove_file(".apply")?;Ok(())
@@ -193,11 +209,15 @@ fn recover_apply()->Result<()>{
  match fs::read_to_string(".apply")?.as_str(){
   "prior"=>{
    save("core.json",&fs::read("previous.json")?)?;
+   if Path::new("previous.kind").exists(){
+    save("core.kind",&fs::read("previous.kind")?)?;
+   }
    service("start")?;
   }
   "empty"=>if Path::new("core.json").exists(){fs::remove_file("core.json")?},
   _=>anyhow::bail!("配置恢复标记损坏")
  }
+ let _=fs::remove_file("previous.kind");
  fs::remove_file(".apply")?;Ok(())
 }
 fn listeners()->std::collections::BTreeSet<(bool,u16)>{

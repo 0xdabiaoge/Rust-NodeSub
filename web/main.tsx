@@ -8,6 +8,55 @@ const pairs=(o:any)=>Object.entries<any>(o||{})
 const bytes=(n:number)=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KiB':n<1073741824?(n/1048576).toFixed(2)+' MiB':(n/1073741824).toFixed(2)+' GiB'
 function Field({n,t,d='',type='text',required=false}:any){return <label>{t}<input name={n} type={type} required={required} defaultValue={d} min={type==='number'?0:undefined} autoComplete="off"/></label>}
 function Select({n,t,items,d,blank}:any){return <label>{t}<select name={n} defaultValue={d} required={!blank}>{blank&&<option value="">{blank}</option>}{(Array.isArray(items)?items.map(x=>[x,{name:x}]):pairs(items)).map(([k,x])=><option key={k} value={k}>{x.name}</option>)}</select></label>}
+function ListenerFields({machines,token,exits,x}:any){
+ const first=Object.keys(machines||{})[0]||''
+ const [server,setServer]=useState(x.server||first)
+ const [matrix,setMatrix]=useState<any[]>([])
+ const [kind,setKind]=useState(x.kind||'shadowsocks')
+ const [transport,setTransport]=useState(x.transport||'')
+ const [tls,setTls]=useState(x.tls||'')
+ useEffect(()=>{
+  const core=(machines[server]?.core)||'biao-box'
+  let cancelled=false
+  fetch('/api/matrix/'+encodeURIComponent(core),{headers:{Authorization:'Bearer '+token}}).then(async r=>{
+   if(!r.ok)throw Error(await r.text())
+   return r.json()
+  }).then(j=>{if(!cancelled){
+   const rows=j.protocols||[]
+   setMatrix(rows)
+   const protocols=rows.map((c:any)=>c.protocol)
+   const next=protocols.includes(kind)?kind:(protocols[0]||'shadowsocks')
+   setKind(next)
+  }}).catch(()=>{if(!cancelled)setMatrix([])})
+  return ()=>{cancelled=true}
+ },[server,token])
+ useEffect(()=>{
+  const row=matrix.find((c:any)=>c.protocol===kind)
+  if(!row)return
+  const trs=row.transports||['']
+  const secs=row.securities||['']
+  if(!trs.includes(transport))setTransport(trs[0]||'')
+  if(!secs.includes(tls))setTls(secs[0]||'')
+ },[matrix,kind])
+ const row=matrix.find((c:any)=>c.protocol===kind)||{transports:[''],securities:['']}
+ const protocols=matrix.map((c:any)=>c.protocol)
+ const transportItems=(row.transports||[]).filter((t:string)=>t!=='')
+ const securityItems=(row.securities||[]).filter((s:string)=>s!=='')
+ return <>
+  <label>服务器<select name="server" value={server} onChange={e=>setServer(e.target.value)} required>{pairs(machines).map(([k,m])=><option key={k} value={k}>{m.name} · {m.core||'biao-box'}</option>)}</select></label>
+  <div className="grid">
+   <label>协议<select name="kind" value={kind} onChange={e=>setKind(e.target.value)} required>{protocols.map((p:string)=><option key={p} value={p}>{p}</option>)}</select></label>
+   <label>传输<select name="transport" value={transport} onChange={e=>setTransport(e.target.value)}>{(row.transports||['']).includes('')&&<option value="">tcp/默认</option>}{transportItems.map((t:string)=><option key={t} value={t}>{t}</option>)}</select></label>
+   <label>安全<select name="tls" value={tls} onChange={e=>setTls(e.target.value)}>{(row.securities||['']).includes('')&&<option value="">无</option>}{securityItems.map((s:string)=><option key={s} value={s}>{s}</option>)}</select></label>
+  </div>
+  <div className="grid"><Field n="listen" t="监听地址" d={x.listen||"0.0.0.0"}/><Field n="port" t="端口（0 随机）" d={x.port??0} type="number"/></div>
+  <div className="grid"><Field n="host" t="发布地址（默认跟随服务器）" d={x.host||''}/><Field n="public_port" t="映射端口（0 按映射池或同监听）" type="number" d={x.public_port||0}/></div>
+  <Field n="sni" t="SNI / Reality 握手域名" d={x.sni||''}/><Field n="cert" t="TLS 证书别名（被控机 certs 下的 .crt 和 .key）" d={x.cert||''}/><Field n="path" t="WS / XHTTP / gRPC 路径" d={x.path||"/"}/>
+  <div className="grid"><Field n="forward_host" t="转发目标（forward）" d={x.forward_host||''}/><Field n="forward_port" t="转发端口" type="number" d={x.forward_port||0}/><Select n="network" t="转发网络" items={['tcp','udp']} blank="tcp+udp" d={x.network||''}/></div>
+  <details><summary>Reality 密钥</summary><Field n="private_key" t="私钥" type="password"/><Field n="public_key" t="公钥" d={x.public_key||''}/><Field n="sid" t="Short ID" d={x.sid||''}/></details>
+  <Select n="exit" t="出站" items={exits} blank="本机直连" d={x.exit||''}/>
+ </>
+}
 function Table({columns,rows}:any){
  const [search,S]=useState(''),[offset,O]=useState(0),[sort,Z]=useState([0,1])
  const headings=columns.split('|')
@@ -72,7 +121,7 @@ function App(){
  const limit=(key,item)=><><button onClick={()=>open('limit','用量与状态',key,item.limit)}>额度与停用</button><button onClick={()=>open('reset','重置当前周期用量',key)}>清零</button></>
  const quota=(n,l)=>bytes(n)+' / '+(l.gib?l.gib+' GiB':'不限')+(l.disabled?' · 已停用':l.expires&&l.expires<Date.now()/1000?' · 已到期':'')
  const add:any={1:['machine','添加服务器'],2:['listener','创建入站'],3:['grant','分配节点'],4:['member','创建成员'],5:['exit','添加出口'],6:['source','导入链接'],7:['cert','导入 PEM 证书']}
- const servers=<Table columns="名称|发布地址|Agent|核心|计量|回执|操作" rows={pairs(machines).map(([k,a])=>[k,a.name,a.host,<span className={online(a)?'ok':'muted'}>{a.blocked?'已撤销':online(a)?'在线 · '+a.arch:'离线'}<br/><small title={a.agent_hash}>{a.agent_hash?.slice(0,12)||'旧版需引导'} {a.agent_target&&a.agent_target!==a.agent_hash?'→ '+a.agent_target.slice(0,12):''} {a.agent_status}</small></span>,a.version||'—',a.metering?'采集中':a.stats?'未采集':'关闭',a.synced?a.status:(a.status?.startsWith("配置失败")?a.status:"待应用"),<><button onClick={()=>open('ticket','生成一次性安装命令',k)}>安装</button><button onClick={()=>open('machineSettings','端口与计量',k,a)}>端口设置</button><button onClick={()=>open('retry','重新下发配置',k)}>重试</button><button onClick={()=>open('rename','重命名',k,a)}>改名</button>{a.blocked&&<button onClick={()=>open('deleteServer','删除服务器记录',k)}>移除</button>}<button onClick={()=>open('revoke','撤销绑定，远端已有服务仍将运行',k)}>撤销</button></>])}/>
+ const servers=<Table columns="名称|发布地址|Agent|核心|计量|回执|操作" rows={pairs(machines).map(([k,a])=>[k,a.name,a.host,<span className={online(a)?'ok':'muted'}>{a.blocked?'已撤销':online(a)?'在线 · '+a.arch:'离线'}<br/><small title={a.agent_hash}>{a.agent_hash?.slice(0,12)||'旧版需引导'} {a.agent_target&&a.agent_target!==a.agent_hash?'→ '+a.agent_target.slice(0,12):''} {a.agent_status}</small></span>,<span>{a.core||'biao-box'} · {a.release||'—'}<br/><small>{a.version||'—'}</small></span>,a.metering?'采集中':a.stats?'未采集':'关闭',a.synced?a.status:(a.status?.startsWith("配置失败")?a.status:"待应用"),<><button onClick={()=>open('ticket','生成一次性安装命令',k)}>安装</button><button onClick={()=>open('setCore','切换代理核心',k,a)}>切换核心</button><button onClick={()=>open('machineSettings','端口与计量',k,a)}>端口设置</button><button onClick={()=>open('retry','重新下发配置',k)}>重试</button><button onClick={()=>open('rename','重命名',k,a)}>改名</button>{a.blocked&&<button onClick={()=>open('deleteServer','删除服务器记录',k)}>移除</button>}<button onClick={()=>open('revoke','撤销绑定，远端已有服务仍将运行',k)}>撤销</button></>])}/>
  return <><aside><strong><i>◈</i>NodeSub</strong>{pages.map((s,i)=><button className={page===i?'chosen':''} key={i} onClick={()=>P(i)}>{s}</button>)}<button onClick={()=>{document.body.classList.toggle('dark');localStorage.setItem('theme',document.body.classList.contains('dark')?'dark':'light')}}>明暗切换</button><button onClick={()=>location.reload()}>退出</button></aside>
  <main><div className="line"><div><small>控制台 / {pages[page]}</small><h1>{pages[page]}</h1></div><div><button onClick={()=>refresh()}>刷新</button> {add[page]&&<button className="primary" onClick={()=>open(add[page][0],add[page][1])}>＋ {add[page][1]}</button>}</div></div>
  {error&&!modal&&<p className="error">{error}</p>}
@@ -97,13 +146,9 @@ function App(){
  {op==='port'&&<><Field n="port" t="监听端口（0 随机）" type="number" d={x.port}/><Field n="public_port" t="对外端口（0 按映射池或同监听）" type="number" d={x.public_port}/></>}
  {['machine','member','listener','source','exit'].includes(op)&&<Field n="name" t="名称" required/>}
  {op==='machine'&&<><Field n="host" t="默认发布 IP 或域名（IPv6 无方括号）" required/><Field n="pool" t="端口池" d="20000-39999" required/><Field n="mappings" t="可选 NAT 映射，如 20000-20009=30000-30009"/><Field n="stats" t="本机统计端口（0 关闭；Xray 请填 0）" type="number" d="0"/><Select n="core" t="代理核心" items={['biao-box','sing-box','xray']} d="biao-box"/><Field n="release" t="核心版本" d="v1.0.1"/></>}
- {op==='listener'&&<><Select n="server" t="服务器" items={machines}/><div className="grid"><Select n="kind" t="协议" items={['vless','vmess','trojan','tuic','hysteria2','anytls','shadowsocks','hysteria','naive','forward']}/><Select n="transport" t="传输" items={['ws','http','httpupgrade','grpc','quic','xhttp','kcp']} blank="tcp/默认"/><Select n="tls" t="安全" items={['tls','reality']} blank="无" d="tls"/></div>
- <div className="grid"><Field n="listen" t="监听地址" d="0.0.0.0"/><Field n="port" t="端口（0 随机）" d="0" type="number"/></div>
- <div className="grid"><Field n="host" t="发布地址（默认跟随服务器）"/><Field n="public_port" t="映射端口（0 按映射池或同监听）" type="number" d="0"/></div>
- <Field n="sni" t="SNI / Reality 握手域名"/><Field n="cert" t="TLS 证书别名（被控机 certs 下的 .crt 和 .key）"/><Field n="path" t="WS / XHTTP 路径" d="/"/>
- <div className="grid"><Field n="forward_host" t="转发目标（forward）"/><Field n="forward_port" t="转发端口" type="number"/><Select n="network" t="转发网络" items={['tcp','udp']} blank="tcp+udp"/></div>
- <details><summary>Reality 密钥</summary><Field n="private_key" t="私钥" type="password"/><Field n="public_key" t="公钥"/><Field n="sid" t="Short ID"/></details></>}
- {['listener','route'].includes(op)&&<Select n="exit" t="出站" items={exits} blank="本机直连" d={x.exit}/>}
+ {op==='listener'&&<ListenerFields machines={machines} token={token} exits={exits} x={x}/>}
+ {op==='route'&&<Select n="exit" t="出站" items={exits} blank="本机直连" d={x.exit}/>}
+ {op==='setCore'&&<><Select n="core" t="代理核心" items={['biao-box','sing-box','xray']} d={x.core||'biao-box'}/><Field n="release" t="核心版本（留空用默认稳定版）" d={x.release||''}/><small>切换后被控机会下载并切换对应核心；Xray 请将统计端口设为 0。</small></>}
  {op==='grant'&&!id&&<Select n="listener" t="入站" items={listeners}/>}
  {['listener','grant'].includes(op)&&<Select n="member" t="分配给成员" items={members}/>}
  {op==='editSource'&&<Field n="name" t="名称" d={x.name} required/>}
