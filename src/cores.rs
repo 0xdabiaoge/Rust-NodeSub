@@ -625,36 +625,35 @@ fn xray_outbound(exit: &Exit, tag: &str) -> Result<Value> {
         let mut ob = json!({"tag": tag, "protocol": t, "settings": {}, "streamSettings": {"network": "tcp", "security": "none"}});
         match t {
             "shadowsocks" => {
-                ob["settings"] = json!({"servers": [{
+                ob["settings"] = json!({
                     "address": server,
                     "port": port,
                     "method": exit.raw["method"].as_str().unwrap_or("aes-256-gcm"),
                     "password": exit.raw["password"].as_str().unwrap_or("")
-                }]});
+                });
             }
             "socks" => {
-                ob["settings"] = json!({"servers": [{"address": server, "port": port}]});
+                ob["settings"] = json!({"address": server, "port": port});
             }
             "http" => {
                 ob["protocol"] = json!("http");
-                ob["settings"] = json!({"servers": [{"address": server, "port": port}]});
+                ob["settings"] = json!({"address": server, "port": port});
             }
             "vless" | "vmess" | "trojan" => {
                 // Best-effort from sing-box-shaped raw.
                 let uuid = exit.raw["uuid"].as_str().unwrap_or("");
                 let password = exit.raw["password"].as_str().unwrap_or("");
                 if t == "trojan" {
-                    ob["settings"] = json!({"servers": [{"address": server, "port": port, "password": password}]});
+                    ob["settings"] = json!({"address": server, "port": port, "password": password});
                 } else {
-                    let mut users = json!([{"id": uuid}]);
+                    let mut flat = json!({"address": server, "port": port, "id": uuid});
                     if t == "vmess" {
-                        users[0]["alterId"] = json!(0);
-                        users[0]["security"] = json!("aes-128-gcm");
+                        flat["security"] = json!("aes-128-gcm");
                     }
-                    ob["settings"] = json!({"vnext": [{"address": server, "port": port, "users": users}]});
                     if t == "vless" {
-                        ob["settings"]["vnext"][0]["users"][0]["encryption"] = json!("none");
+                        flat["encryption"] = json!("none");
                     }
+                    ob["settings"] = flat;
                 }
                 if exit.raw.get("tls").and_then(|v| v["enabled"].as_bool()) == Some(true) {
                     let sni = exit.raw["tls"]["server_name"].as_str().unwrap_or(server);
@@ -692,11 +691,12 @@ fn xray_outbound(exit: &Exit, tag: &str) -> Result<Value> {
     }
     let protocol = if exit.kind == "https" { "http" } else { exit.kind.as_str() };
     ensure!(matches!(protocol, "http" | "socks"), "出口无效");
-    let mut server = json!({"address": exit.host, "port": exit.port});
+    let mut settings = json!({"address": exit.host, "port": exit.port});
     if !exit.username.is_empty() {
-        server["users"] = json!([{"user": exit.username, "pass": exit.password}]);
+        settings["user"] = json!(exit.username);
+        settings["pass"] = json!(exit.password);
     }
-    let mut ob = json!({"tag": tag, "protocol": protocol, "settings": {"servers": [server]}});
+    let mut ob = json!({"tag": tag, "protocol": protocol, "settings": settings});
     if exit.kind == "https" {
         ob["streamSettings"] = json!({"network": "tcp", "security": "tls", "tlsSettings": {"serverName": exit.host}});
     }
