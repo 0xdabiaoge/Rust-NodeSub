@@ -15,7 +15,7 @@ export function Maintenance({token,data}:any){
  async function refresh(){
   const n=++serial.current
   try{const v=await query();if(n===serial.current){set(v);err('');if(!v.busy)say('')}}
-  catch(e){if(n===serial.current)err(String(e))}
+  catch(e){if(n===serial.current)err(String(e).replace(/^Error:\s*/,''))}
  }
  useEffect(()=>{refresh();const t=setInterval(refresh,8000);return()=>{clearInterval(t);++serial.current}},[token])
  const busy=sending||!!info?.busy||!!error
@@ -25,7 +25,7 @@ export function Maintenance({token,data}:any){
   if(op!=='check'&&!confirm(labels[op]+' '+target+'？\n'+impact))return
   S(true);err('');say('')
   try{await query(op,target);say('任务已提交。服务切换期间页面会自动重连。');await refresh()}
-  catch(e){err(String(e))}finally{S(false)}
+  catch(e){err(String(e).replace(/^Error:\s*/,''))}finally{S(false)}
  }
  const valid=(v:string)=>/^v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$/.test(v)
  return <>

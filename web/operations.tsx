@@ -1,5 +1,6 @@
 import {Catalog,Stages} from './catalog'
 import React,{useState} from 'react'
+const exitKind=(k:string)=>({socks:'SOCKS',http:'HTTP',https:'HTTPS',node:'节点链接'}[k]||k)
 const rows=(v:any)=>Object.entries<any>(v||{})
 function ChainEditor({exits,onSave,busy}:{exits:any,onSave:(name:string,choices:string[])=>void,busy:boolean}){
  const available=rows(exits).filter(([,x]:any)=>x.kind!=='pool'&&x.kind!=='chain')
@@ -7,15 +8,17 @@ function ChainEditor({exits,onSave,busy}:{exits:any,onSave:(name:string,choices:
  const [name,setName]=useState('')
  const unused=available.filter(([id]:any)=>!order.includes(id))
  return <div>
-  <p>按添加顺序中转（可上移/下移/移除）。客户端仍只看到入口节点。</p>
+  <p>按添加顺序中转（可上移/下移/移除）。第 1 跳是入口之后最先经过的出口，最后一跳连到目标。客户端仍只看到入口节点。</p>
   <label>链路名称<input value={name} onChange={e=>setName(e.target.value)} required placeholder="链路名称"/></label>
-  <div>{order.map((id,i)=><div className="line" key={id}><span>{i+1}. {exits[id]?.name||id}</span><span>
+  <div>{order.map((id,i)=><div className="line" key={id}><span><b>{i+1}</b> {exits[id]?.name||id} <small className="muted">{exitKind(exits[id]?.kind)}</small>{i===0?<small className="muted"> · 第一跳</small>:null}{i===order.length-1&&order.length>1?<small className="muted"> · 最后一跳</small>:null}</span><span>
    <button type="button" disabled={i===0} onClick={()=>setOrder(o=>{const n=[...o];[n[i-1],n[i]]=[n[i],n[i-1]];return n})}>上移</button>
    <button type="button" disabled={i===order.length-1} onClick={()=>setOrder(o=>{const n=[...o];[n[i+1],n[i]]=[n[i],n[i+1]];return n})}>下移</button>
    <button type="button" onClick={()=>setOrder(o=>o.filter(x=>x!==id))}>移除</button>
   </span></div>)}</div>
   <label>添加一跳<select defaultValue="" onChange={e=>{const v=e.target.value;if(v){setOrder(o=>[...o,v]);e.target.value=''}}}><option value="">选择出口…</option>{unused.map(([id,x]:any)=><option key={id} value={id}>{x.name}</option>)}</select></label>
-  <button className="primary" disabled={busy||!name.trim()||order.length<1} onClick={()=>onSave(name.trim(),order)}>{busy?'正在保存':'确认'}</button>
+  {order.length>0&&<p className="hint">顺序：入口 → {order.map(id=>exits[id]?.name||id).join(' → ')} → 目标</p>}
+ {order.length===1&&<p className="hint">当前只有 1 跳。链式中转通常至少两跳，仍可保存单跳。</p>}
+ <button className="primary" disabled={busy||!name.trim()||order.length<1} onClick={()=>onSave(name.trim(),order)}>{busy?'正在保存':'保存链路'}</button>
  </div>
 }
 const size=(n:number)=>(n/1048576).toFixed(2)+' MiB'
@@ -30,12 +33,14 @@ export function Ops({page,data,token,refresh,show,open,E,reveal}:any){
  const [busy,setBusy]=useState(false)
  const [profile,setProfile]=useState('')
  const [saved,setSaved]=useState(false)
+ const [batchFilter,setBatchFilter]=useState('')
+ const [batchPicked,setBatchPicked]=useState<string[]>([])
  const p=ops.profiles[profile]||{}
  const auth={Authorization:'Bearer '+token}
  async function task(fn){
   if(busy)return
   setBusy(true);E('')
-  try{await fn()}catch(e){E(String(e))}finally{setBusy(false)}
+  try{await fn()}catch(e){E(String(e).replace(/^Error:\s*/,''))}finally{setBusy(false)}
  }
  async function act(op:string,id:string,v:any){
   const r=await fetch('/api/action',{method:'POST',headers:{...auth,'Content-Type':'application/json'},body:JSON.stringify({op,id,data:v})})
@@ -83,7 +88,11 @@ export function Ops({page,data,token,refresh,show,open,E,reveal}:any){
  if(page===8)return <>
  <section><h2>批量分配</h2><form onSubmit={send('batch')}>
  <label>成员<select name="member" required><Options items={members}/></select></label>
- <div className="grid">{rows(listeners).map(([k,l])=><label key={k}><input type="checkbox" name="listeners" value={k}/> {machines[l.server]?.name} · {l.name}</label>)}</div>
+ <div className="filters"><label>筛选入站<input value={batchFilter} onChange={e=>setBatchFilter(e.target.value)} placeholder="名称、服务器或协议"/></label><span className="muted">已选 {batchPicked.length} 个</span></div>
+ <div className="line"><button type="button" onClick={()=>{const ids=rows(listeners).filter(([,l])=>l.kind!=='forward'&&[machines[l.server]?.name,l.name,l.kind,l.transport,l.tls].join(' ').toLowerCase().includes(batchFilter.toLowerCase())).map(([k])=>k);setBatchPicked(p=>Array.from(new Set([...p,...ids])))}}>选中当前筛选</button><button type="button" onClick={()=>setBatchPicked([])}>清空选择</button></div>
+ {batchPicked.map(id=><input key={id} type="hidden" name="listeners" value={id}/>)}<div className="pick-list">{rows(listeners).filter(([,l])=>l.kind!=='forward').filter(([,l])=>[machines[l.server]?.name,l.name,l.kind,l.transport,l.tls].join(' ').toLowerCase().includes(batchFilter.toLowerCase())).map(([k,l])=><label key={k}><input type="checkbox" checked={batchPicked.includes(k)} onChange={e=>setBatchPicked(p=>e.target.checked?[...p,k]:p.filter(x=>x!==k))}/> <span>{machines[l.server]?.name} · {l.name}</span><small>{[l.kind,l.transport,l.tls].filter(Boolean).join(' · ')}</small></label>)}</div>
+ {rows(listeners).some(([,l])=>l.kind==='forward')&&<p className="hint">端口转发不分配成员，已从列表中排除。</p>}
+ {!rows(listeners).some(([,l])=>l.kind!=='forward')&&<p className="empty">暂无可分配的入站</p>}
  {save}</form></section>
  <section><h2>处理方案</h2>
  <select value={profile} onChange={e=>setProfile(e.target.value)}><option value="">新建方案</option><Options items={ops.profiles}/></select>
@@ -106,9 +115,9 @@ export function Ops({page,data,token,refresh,show,open,E,reveal}:any){
  <p className="muted">每日最后一次上报的累计总量，UTC 日期。首日没有前一日基线。</p>
  {(()=>{const days=Object.keys(ops.days).sort();const sum=(d:string)=>rows(ops.days[d]).filter(([k])=>selected?k===selected:members[k]).reduce((t,[,x])=>t+x,0);const change=days.map((d,i)=>i?Math.max(0,sum(d)-sum(days[i-1])):0);return days.map((day,i)=><div className="line" key={day}><span>{day}</span><meter value={change[i]} max={Math.max(1,...change)}/><span>{i?size(change[i]):'—'} · 累计 {size(sum(day))}</span></div>).reverse()})()}</section>
  <section><h2>本机监听检查</h2><p>Agent 读取本机监听状态。仅代表端口存在，不保证公网连通或认证成功。</p>
- {rows(machines).map(([id,a])=><div key={id}><b>{a.name}</b> · {a.seen?when(a.seen):'未注册'}<div>{rows(a.checks).map(([port,ok])=><span key={port} className={ok?'ok':'warn'}>{port} {ok?'监听中':'异常'} {a.probe_interval&&a.latency?.[port]!=null?(a.latency[port]<0?'代理检查失败':a.latency[port]+' ms')+' · '+when(a.probe_at):''}　</span>)}</div></div>)}</section>
- <section><h2>运行通知</h2>{ops.alerts.map((x,i)=><div key={i}>{when(x.at)}　{x.machine}　{x.message}</div>)}</section>
- <section><h2>操作记录</h2>{ops.log.map((x,i)=><div key={i}>{when(x.at)}　{x.action}　<small>{x.object}</small></div>)}</section></>
+ {rows(machines).map(([id,a])=><div key={id}><b>{a.name}</b> · {a.seen?when(a.seen):'未注册'}<div className="checks">{rows(a.checks).length?rows(a.checks).map(([port,ok])=><span key={port} className={ok?'ok':'warn'}>{port} {ok?'监听中':'异常'} {a.probe_interval&&a.latency?.[port]!=null?(a.latency[port]<0?'代理检查失败':a.latency[port]+' ms')+' · '+when(a.probe_at):''}</span>):<span className="muted">暂无检查结果</span>}</div></div>)}</section>
+ <section><details open={ops.alerts.length<=8}><summary>运行通知 · {ops.alerts.length} 条</summary>{!ops.alerts.length&&<p className="empty">暂无通知</p>}{ops.alerts.map((x,i)=><div key={i}>{when(x.at)}　{x.machine}　{x.message}</div>)}</details></section>
+ <section><details><summary>操作记录 · {ops.log.length} 条</summary>{!ops.log.length&&<p className="empty">暂无操作记录</p>}{ops.log.map((x,i)=><div key={i}>{when(x.at)}　{x.action}　<small>{x.object}</small></div>)}</details></section></>
  if(page===10)return <>
  <section><h2>主控缓存发布包</h2><form onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);task(async()=>{
  const tag=String(f.get('tag')),arch=String(f.get('arch'))
@@ -129,7 +138,7 @@ export function Ops({page,data,token,refresh,show,open,E,reveal}:any){
    if(!(await post({'x-confirm-restore':info.confirm})).ok)throw Error('恢复失败');location.reload()})
  }}/></label></section></>
  if(page===5)return <section><h2>从 URI 建立出口</h2><form onSubmit={send('exitNode')}><label>名称<input name="name" required/></label><label>单个节点链接<input type="password" name="uri" required/></label>{save}</form>
- <h2>自动选择出口池</h2><p>核心将通过候选出口定期访问延迟测试目标。仅选择获授权的出口。</p><form onSubmit={send('pool')}><input name="name" required placeholder="集合名称"/>{rows(data.exits).filter(([,x])=>x.kind!=='pool'&&x.kind!=='chain').map(([id,x])=><label key={id}><input type="checkbox" name="choices" value={id}/> {x.name}</label>)}{save}</form>
+ <h2>自动选择出口池</h2><p>核心将通过候选出口定期访问延迟测试目标。仅选择获授权的出口。至少选择 2 个出口。</p><form onSubmit={send('pool')}><input name="name" required placeholder="集合名称"/>{rows(data.exits).filter(([,x])=>x.kind!=='pool'&&x.kind!=='chain').map(([id,x])=><label key={id}><input type="checkbox" name="choices" value={id}/> {x.name}</label>)}{save}</form>
  <h2>链式中转</h2><ChainEditor exits={data.exits} onSave={(name,choices)=>send('chain')({preventDefault(){},_chain:{name,choices}})} busy={busy}/></section>
  if(page===7)return <section><h2>生成自签名证书</h2><form onSubmit={send('selfCert')}><p>仅用于可手动导入信任的环境，客户端要单独信任证书。</p><select name="server" required><Options items={machines}/></select><input name="host" required placeholder="域名"/>{save}</form></section>
  return null
