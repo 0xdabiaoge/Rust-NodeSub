@@ -424,20 +424,23 @@ fn push_exit(outs: &mut Vec<Value>, rules: &mut Vec<Value>, exit: &Exit, inbound
         outs.push(json!({"type": "urltest", "tag": out_tag, "outbounds": children, "interval": "5m", "tolerance": 80}));
     } else if exit.kind == "chain" {
         ensure!(exit.children.len() >= 1, "链式中转至少一跳");
-        // Last hop dials internet; earlier hops detour to the next.
-        let mut next_tag = String::new();
-        for (index, child) in exit.children.iter().enumerate().rev() {
-            let t = if index == 0 {
+        // children order is hop order: first child is dialed first.
+        // detour is the upstream used to reach this outbound, so a later hop
+        // detours through the previous hop. Route the inbound to the last hop.
+        let last = exit.children.len() - 1;
+        let mut prev_tag = String::new();
+        for (index, child) in exit.children.iter().enumerate() {
+            let t = if index == last {
                 out_tag.to_string()
             } else {
                 format!("{out_tag}-hop{index}")
             };
             let mut e = child.entry(&t)?;
-            if !next_tag.is_empty() {
-                e["detour"] = json!(next_tag);
+            if !prev_tag.is_empty() {
+                e["detour"] = json!(prev_tag);
             }
             outs.push(e);
-            next_tag = t;
+            prev_tag = t;
         }
     } else {
         outs.push(exit.entry(out_tag)?);
@@ -589,16 +592,19 @@ fn build_xray(plan: &Plan) -> Result<Value> {
 fn push_xray_exit(outbounds: &mut Vec<Value>, rules: &mut Vec<Value>, exit: &Exit, inbound_tag: &str, out_tag: &str) -> Result<()> {
     if exit.kind == "chain" {
         ensure!(!exit.children.is_empty(), "链式中转至少一跳");
-        let mut next = String::new();
-        for (index, child) in exit.children.iter().enumerate().rev() {
-            let t = if index == 0 { out_tag.to_string() } else { format!("{out_tag}-hop{index}") };
+        // children order is hop order. dialerProxy is the outbound used to dial
+        // this one, so a later hop is dialed through the previous hop.
+        let last = exit.children.len() - 1;
+        let mut prev = String::new();
+        for (index, child) in exit.children.iter().enumerate() {
+            let t = if index == last { out_tag.to_string() } else { format!("{out_tag}-hop{index}") };
             let mut ob = xray_outbound(child, &t)?;
-            if !next.is_empty() {
+            if !prev.is_empty() {
                 ob["streamSettings"] = ob.get("streamSettings").cloned().unwrap_or_else(|| json!({}));
-                ob["streamSettings"]["sockopt"] = json!({"dialerProxy": next});
+                ob["streamSettings"]["sockopt"] = json!({"dialerProxy": prev});
             }
             outbounds.push(ob);
-            next = t;
+            prev = t;
         }
     } else if exit.kind == "pool" {
         // Xray has no urltest; fall back to first child and note in tag.
@@ -842,5 +848,52 @@ mod tests {
         assert!(outs.iter().any(|o| o.get("detour").is_some()));
         let _ = hop1;
         let _ = hop2;
+    }
+
+    #[test]
+    fn chain_follows_children_order() {
+        let entry = Inbound {
+            name: "a".into(),
+            kind: "shadowsocks".into(),
+            listen: "127.0.0.1".into(),
+            port: 18001,
+            host: "example.com".into(),
+            ..Default::default()
+        };
+        let account = Account {
+            name: "u".into(),
+            key: "0123456789abcdef0123456789abcdef".into(),
+        };
+        let chain = Exit {
+            kind: "chain".into(),
+            children: vec![
+                Exit { kind: "socks".into(), host: "10.0.0.1".into(), port: 1080, ..Default::default() },
+                Exit { kind: "socks".into(), host: "10.0.0.2".into(), port: 1081, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        let plan = Plan {
+            entries: vec![(entry, vec![account], chain)],
+            ..Default::default()
+        };
+        let sing = build_config(CORE_SING, &plan).unwrap();
+        let outs = sing["outbounds"].as_array().unwrap();
+        let first = outs.iter().find(|o| o["tag"] == "out-18001-hop0").unwrap();
+        let last = outs.iter().find(|o| o["tag"] == "out-18001").unwrap();
+        assert_eq!(first["server_port"], 1080);
+        assert!(first.get("detour").is_none());
+        assert_eq!(last["server_port"], 1081);
+        assert_eq!(last["detour"], "out-18001-hop0");
+        assert_eq!(sing["route"]["rules"][0]["outbound"], "out-18001");
+
+        let xray = build_config(CORE_XRAY, &plan).unwrap();
+        let outs = xray["outbounds"].as_array().unwrap();
+        let first = outs.iter().find(|o| o["tag"] == "out-18001-hop0").unwrap();
+        let last = outs.iter().find(|o| o["tag"] == "out-18001").unwrap();
+        assert_eq!(first["settings"]["port"], 1080);
+        assert!(first.pointer("/streamSettings/sockopt/dialerProxy").is_none());
+        assert_eq!(last["settings"]["port"], 1081);
+        assert_eq!(last["streamSettings"]["sockopt"]["dialerProxy"], "out-18001-hop0");
+        assert_eq!(xray["routing"]["rules"][0]["outboundTag"], "out-18001");
     }
 }
