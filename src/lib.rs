@@ -168,7 +168,7 @@ impl Inbound {
     let host=if self.sni.is_empty(){self.host.clone()}else{self.sni.clone()};
     t["host"]=json!([host]);
    }
-   if self.transport=="xhttp"{t["mode"]=json!("stream-one")}
+   if self.transport=="xhttp"{t["mode"]=json!("auto")}
    if self.transport=="grpc"{t["service_name"]=json!(self.path.trim_start_matches('/'));}
    v["transport"]=t;
   }

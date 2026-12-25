@@ -112,11 +112,23 @@ fn grpc_service_name(path: &str) -> &str {
     path.trim_start_matches('/')
 }
 
+/// Reality transport limits by core.
+/// Xray: RAW/TCP, gRPC, XHTTP only (core error otherwise).
+/// sing-box / Biao-Box: no WebSocket; QUIC TLS only supports ECH, not Reality.
+pub fn reality_transport_ok(core: &str, transport: &str) -> bool {
+    if core == CORE_XRAY {
+        matches!(transport, "" | "grpc" | "xhttp")
+    } else {
+        !matches!(transport, "ws" | "quic")
+    }
+}
+
 pub fn supports(core: &str, protocol: &str, transport: &str, security: &str) -> bool {
     matrix(core).iter().any(|c| {
         c.protocol == protocol
             && c.transports.contains(&transport)
             && c.securities.contains(&security)
+            && (security != "reality" || reality_transport_ok(core, transport))
     })
 }
 
@@ -176,17 +188,20 @@ pub fn validate_inbound(core: &str, i: &Inbound) -> Result<()> {
     }
 
     ensure!(
-        supports(core, &i.kind, &i.transport, &i.tls)
-            || (i.kind == "vless" && i.tls == "reality" && i.transport == "ws" && false),
+        supports(core, &i.kind, &i.transport, &i.tls),
         "协议组合不被当前核心支持：{} / {} / {}",
         i.kind,
         if i.transport.is_empty() { "tcp" } else { &i.transport },
         if i.tls.is_empty() { "none" } else { &i.tls }
     );
 
-    // Reality cannot ride on WebSocket for sing-box family (existing rule).
-    if i.tls == "reality" && i.transport == "ws" {
-        bail!("Reality 不能与 WebSocket 同时使用");
+    // Reality transport limits differ by core (Xray RAW/gRPC/XHTTP; SB/Biao no WS/QUIC).
+    if i.tls == "reality" && !reality_transport_ok(core, &i.transport) {
+        bail!(
+            "Reality 不支持当前传输：{} / {}",
+            if i.transport.is_empty() { "tcp" } else { &i.transport },
+            core
+        );
     }
     if i.kind == "vmess" && i.transport == "xhttp" && core == CORE_BIAO {
         // Keep legacy restriction from original panel for share URI compatibility.
@@ -692,11 +707,17 @@ pub fn matrix_json(core: &str) -> Value {
     let rows: Vec<Value> = matrix(core)
         .iter()
         .map(|c| {
+            {
+            let reality_transports: Vec<&str> = if c.securities.contains(&"reality") {
+                c.transports.iter().copied().filter(|t| reality_transport_ok(core, t)).collect()
+            } else { Vec::new() };
             json!({
                 "protocol": c.protocol,
                 "transports": c.transports,
                 "securities": c.securities,
+                "reality_transports": reality_transports,
             })
+            }
         })
         .collect();
     json!({
@@ -721,6 +742,13 @@ mod tests {
         assert!(supports(CORE_BIAO, "vless", "xhttp", "tls"));
         assert!(supports(CORE_XRAY, "vless", "xhttp", "reality") || supports(CORE_XRAY, "vless", "xhttp", "tls"));
         assert!(!supports(CORE_XRAY, "hysteria2", "", "tls"));
+        assert!(!supports(CORE_XRAY, "vless", "httpupgrade", "reality"));
+        assert!(!supports(CORE_XRAY, "vless", "kcp", "reality"));
+        assert!(supports(CORE_XRAY, "vless", "grpc", "reality"));
+        assert!(!supports(CORE_SING, "vless", "quic", "reality"));
+        assert!(!supports(CORE_BIAO, "vless", "quic", "reality"));
+        assert!(supports(CORE_SING, "vless", "httpupgrade", "reality"));
+        assert!(supports(CORE_BIAO, "vless", "xhttp", "reality"));
     }
 
     #[test]

@@ -40,13 +40,28 @@ function ListenerFields({machines,token,exits,x}:any){
  },[matrix,kind])
  const row=matrix.find((c:any)=>c.protocol===kind)||{transports:[''],securities:['']}
  const protocols=matrix.map((c:any)=>c.protocol)
- const transportItems=(row.transports||[]).filter((t:string)=>t!=='')
- const securityItems=(row.securities||[]).filter((s:string)=>s!=='')
+ const realityTrs:string[]|undefined=row.reality_transports
+ const transportItems=(row.transports||[]).filter((t:string)=>{
+  if(t==='') return false
+  if(tls==='reality' && Array.isArray(realityTrs)) return realityTrs.includes(t)
+  return true
+ })
+ const securityItems=(row.securities||[]).filter((s:string)=>{
+  if(s==='') return false
+  if(s==='reality' && Array.isArray(realityTrs) && !realityTrs.includes(transport)) return false
+  return true
+ })
+ useEffect(()=>{
+  if(!(tls==='reality' && Array.isArray(realityTrs))) return
+  if(!realityTrs.includes(transport)){
+   setTransport(realityTrs.includes('') ? '' : (realityTrs[0] || ''))
+  }
+ },[matrix,kind,transport,tls])
  return <>
   <label>服务器<select name="server" value={server} onChange={e=>setServer(e.target.value)} required>{pairs(machines).map(([k,m])=><option key={k} value={k}>{m.name} · {m.core||'biao-box'}</option>)}</select></label>
   <div className="grid">
    <label>协议<select name="kind" value={kind} onChange={e=>setKind(e.target.value)} required>{protocols.map((p:string)=><option key={p} value={p}>{p}</option>)}</select></label>
-   <label>传输<select name="transport" value={transport} onChange={e=>setTransport(e.target.value)}>{(row.transports||['']).includes('')&&<option value="">tcp/默认</option>}{transportItems.map((t:string)=><option key={t} value={t}>{t}</option>)}</select></label>
+   <label>传输<select name="transport" value={transport} onChange={e=>setTransport(e.target.value)}>{((tls==='reality'&&Array.isArray(realityTrs))?realityTrs:(row.transports||[''])).includes('')&&<option value="">tcp/默认</option>}{transportItems.map((t:string)=><option key={t} value={t}>{t}</option>)}</select></label>
    <label>安全<select name="tls" value={tls} onChange={e=>setTls(e.target.value)}>{(row.securities||['']).includes('')&&<option value="">无</option>}{securityItems.map((s:string)=><option key={s} value={s}>{s}</option>)}</select></label>
   </div>
   <div className="grid"><Field n="listen" t="监听地址" d={x.listen||"0.0.0.0"}/><Field n="port" t="端口（0 随机）" d={x.port??0} type="number"/></div>

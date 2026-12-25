@@ -505,7 +505,7 @@ fn uri(i:&Inbound,key:&str)->String{
      q.append_pair("serviceName",&sn);
     }else{q.append_pair("path",&i.path);}
    }
-   if i.transport=="xhttp"{q.append_pair("mode","stream-one");}
+   if i.transport=="xhttp"{q.append_pair("mode","auto");}
    if matches!(i.transport.as_str(),"http"|"httpupgrade"){q.append_pair("host",&i.sni);}
   }
  }
@@ -582,7 +582,7 @@ fn mihomo(i:&Inbound,key:&str,uid:&str)->Value{
   if i.transport=="ws"{v["ws-opts"]=json!({"path":i.path})}
   else if i.transport=="grpc"{v["grpc-opts"]=json!({"grpc-service-name":i.path.trim_start_matches('/')})}
   else if i.transport=="httpupgrade"{v["http-opts"]=json!({"path":i.path})}
-  else if i.transport=="xhttp"{v["xhttp-opts"]=json!({"path":i.path,"mode":"stream-one"})}
+  else if i.transport=="xhttp"{v["xhttp-opts"]=json!({"path":i.path,"mode":"auto"})}
   else if i.transport=="http"{v["http-opts"]=json!({"path":i.path,"headers":{"Host":i.sni.clone()}})}
   else{v["ws-opts"]=json!({"path":i.path})}
  }
