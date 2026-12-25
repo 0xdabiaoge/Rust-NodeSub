@@ -55,4 +55,25 @@ form:has(select[name="kind"] option[value="forward"]:checked) .member-assign{dis
 .scroll-hint{display:none}
 @media(max-width:800px){.scroll-hint{display:block;margin:0 0 8px}}
 .login .linkish{display:inline-block;margin:2px 0 10px}
+
+dialog small{display:block;margin:8px 0}
+.pick-list label{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;column-gap:8px}
+.pick-list label small{grid-column:2;overflow-wrap:anywhere}
+@media(max-width:800px){
+ .scroll-hint{display:none}
+ table,tbody,tr,td{display:block;width:100%}
+ thead{display:none}
+ table{white-space:normal}
+ tr{border-bottom:1px solid #e9eff4;padding:8px 0}
+ .dark tr{border-color:#26425d}
+ td{border:0;padding:3px 0;display:grid;grid-template-columns:72px minmax(0,1fr);gap:8px;align-items:start}
+ td::before{content:attr(data-label);color:#667b90;font-size:12px;padding-top:2px}
+ .dark td::before{color:#a6bfd4}
+ td.actions{min-width:0;max-width:none;display:grid;grid-template-columns:72px minmax(0,1fr)}
+ td.actions button{width:auto;justify-self:start}
+ td.actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+ td.actions::before{flex:0 0 72px}
+
+
+}
 </style></head><body><div id="root"></div><script src="/app.js"></script></body></html>
